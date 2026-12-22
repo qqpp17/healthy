@@ -299,7 +299,7 @@ server.on('error', (err) => {
 });
 
 server.listen(config.port, '0.0.0.0', () => {
-  const lan = config.lanHost || '172.20.10.5';
+  const lan = config.lanHost || 'localhost';
   console.log('========================================');
   console.log('  福禄寿健康监测后端已启动');
   console.log(`  本机:      http://localhost:${config.port}`);

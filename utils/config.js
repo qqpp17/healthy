@@ -1,25 +1,38 @@
 /**
  * 前端配置文件
- * 与 server/config.js 对应：端口 3000、OneNET 设备 hearttest
  *
- * 局域网联调（H5 / 微信小程序）：填电脑局域网 IP
- * 本机浏览器调试可改为 localhost
+ * 服务地址按「当前访问页面的主机」自动推导，换电脑、换 WiFi 都不需要改代码：
+ * - H5：浏览器访问 localhost 就连本机，访问 172.x.x.x 就连那台电脑的后端和 Agent
+ * - 小程序：没有 window，默认 localhost（开发者工具可用）；真机联调在 .env.local 里配 VITE_SERVER_HOST
+ *
+ * 后端与 Agent 均监听 0.0.0.0，端口见 server/config.js 与 Agent/.env。
  */
 
-// 电脑局域网 IP（ipconfig 查看 WLAN IPv4，换 WiFi 后需同步修改）
-const SERVER_HOST = '172.16.144.177';
 const SERVER_PORT = 3000;
 // Agent 服务端口，需与 Agent/.env 的 AGENT_PORT 一致
 const AGENT_PORT = 8001;
 
-const BASE_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
-const WS_URL = `ws://${SERVER_HOST}:${SERVER_PORT}/ws`;
-// H5 下按浏览器当前访问的主机名连 Agent，换 WiFi 或改用 localhost 访问时不会失联。
-// 小程序端没有 window，回退到 SERVER_HOST 供局域网联调使用。
-const AGENT_HOST = typeof window !== 'undefined' && window.location && window.location.hostname
-  ? window.location.hostname
-  : SERVER_HOST;
-const AGENT_BASE_URL = `http://${AGENT_HOST}:${AGENT_PORT}`;
+// 可选覆盖：在 .env.local 里写 VITE_SERVER_HOST=192.168.x.x，用于真机/跨主机联调
+const OVERRIDE_HOST =
+  typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_SERVER_HOST
+    ? String(import.meta.env.VITE_SERVER_HOST).trim()
+    : '';
+
+const BROWSER_HOST =
+  typeof window !== 'undefined' && window.location && window.location.hostname
+    ? window.location.hostname
+    : '';
+
+const SERVER_HOST = OVERRIDE_HOST || BROWSER_HOST || 'localhost';
+const HTTP_PROTOCOL =
+  typeof window !== 'undefined' && window.location && window.location.protocol === 'https:'
+    ? 'https'
+    : 'http';
+const WS_PROTOCOL = HTTP_PROTOCOL === 'https' ? 'wss' : 'ws';
+
+const BASE_URL = `${HTTP_PROTOCOL}://${SERVER_HOST}:${SERVER_PORT}`;
+const WS_URL = `${WS_PROTOCOL}://${SERVER_HOST}:${SERVER_PORT}/ws`;
+const AGENT_BASE_URL = `${HTTP_PROTOCOL}://${SERVER_HOST}:${AGENT_PORT}`;
 
 const AGENT_NAME = '小花';
 
@@ -62,6 +75,7 @@ const AGENT_API = {
 };
 
 export default {
+  SERVER_HOST,
   BASE_URL,
   WS_URL,
   AGENT_BASE_URL,

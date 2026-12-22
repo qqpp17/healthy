@@ -1,6 +1,6 @@
 /**
  * 小程序 / 前端 HTTP API
- * 后端地址：config.BASE_URL（局域网 http://172.20.10.5:3000）
+ * 后端地址：config.BASE_URL（按当前页面主机自动推导，见 utils/config.js）
  * OneNET 设备：Uv9oz0ubQZ / hearttest
  */
 import config from './config.js';

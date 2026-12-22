@@ -28,33 +28,67 @@ fulvshou/
 
 ## 快速启动
 
-### 1. 启动后端服务
+本项目由三个服务组成，需要在**三个终端**分别启动，均在项目根目录执行：
+
+| 服务 | 目录 | 端口 | 说明 |
+|------|------|------|------|
+| AI 助手 Agent | `Agent/` | 8001 | Python / FastAPI，「小花」助手 |
+| 后端 API / WebSocket | `server/` | 3000 | Node.js / Express，设备数据与接口 |
+| 前端 | 根目录 | 8080 | uni-app（Vue 3），H5 或微信小程序 |
+
+### 环境要求
+
+- Node.js >= 18 与 npm
+- Python >= 3.10 与 pip
+
+### 1. 安装依赖（首次运行，或拉取新代码后）
 
 ```bash
+# 在项目根目录执行
+npm install                          # 前端依赖
+cd server && npm install && cd ..    # 后端依赖
+pip install -r Agent/requirements.txt  # Agent 依赖（含离线语音识别）
+```
+
+> 只需要跑通对话、不需要离线语音识别时，Agent 依赖可简化为：
+> `pip install fastapi "uvicorn[standard]" python-dotenv python-multipart`
+
+### 2. 启动服务
+
+```bash
+# 终端 1：AI 助手 Agent
+cd Agent
+python server.py
+
+# 终端 2：后端（启动日志会打印本机自动检测到的局域网 IP）
 cd server
-npm install      # 首次运行需要安装依赖
-npm start        # 启动后端（默认端口 3000）
-```
+npm start
 
-后端启动后会自动进入**模拟数据模式**，每 3 秒生成一次假数据，方便前端调试。
-
-### 2. 启动前端
-
-使用 HBuilderX 打开项目，或使用 uni-app CLI：
-
-```bash
-# H5 模式
+# 终端 3：前端 H5
 npm run dev:h5
-
-# 微信小程序模式
-npm run dev:mp-weixin
+# 需要跑微信小程序时改为：npm run dev:mp-weixin
 ```
 
-### 3. 访问应用
+启动顺序无硬性要求，建议先起 Agent 和后端再起前端。
 
-- 后端 API: http://localhost:3000/api/data
-- WebSocket: ws://localhost:3000/ws
-- 前端 H5: http://localhost:8080
+### 3. 访问与验证
+
+- 前端 H5：`http://localhost:8080/`（若 8080 被占用，Vite 会自动顺延，以终端输出的 `Local` / `Network` 地址为准，例如 `http://localhost:8081/`）
+- 后端 API：`http://localhost:3000/api/data`
+- WebSocket：`ws://localhost:3000/ws`
+- Agent 健康检查：`http://localhost:8001/api/health`（返回 `"status": "ok"` 即正常）
+
+### 换电脑 / 局域网联调（无需改代码里的 IP）
+
+- `utils/config.js` 会按**浏览器当前访问的主机名**自动拼接后端（3000）与 Agent（8001）地址；`server/config.js` 自动检测本机局域网 IPv4，后端与 Agent 均监听 `0.0.0.0`。
+- 本机开发用 `http://localhost:8080/`（麦克风等浏览器安全能力要求 localhost 或 https）。
+- 同一局域网内的其他电脑/手机访问：`http://<启动项目那台电脑的局域网IP>:8080/`（端口以终端输出为准），服务地址会自动指向那台电脑。
+- 微信小程序真机联调没有浏览器主机名，默认走 `localhost`（开发者工具可用）；真机需复制 `.env.example` 为 `.env.local`，填写 `VITE_SERVER_HOST=<电脑局域网IP>`（`.env.local` 已 git 忽略）。
+
+### 常见问题
+
+- **端口被占用**：Vite 自动换端口（如 8081）；后端 3000 或 Agent 8001 被占用时需先关闭占用进程，或分别通过 `server/config.js` 的 `port`、`Agent/.env` 的 `AGENT_PORT` 修改，并同步 `utils/config.js` 的 `SERVER_PORT` / `AGENT_PORT`。
+- **Agent 显示离线模式**：`Agent/.env` 中 `DASHSCOPE_API_KEY` 留空时进入离线验收模式，知识库、方言、识物、记忆等本地能力仍可用；填入密钥并重启 `python server.py` 即可启用在线大模型。
 
 ---
 
@@ -112,10 +146,9 @@ npm run dev:mp-weixin
 
 2. 修改 `utils/config.js`（如需要）：
    ```js
-   const BASE_URL = 'http://你的服务器地址:3000';
-   const WS_URL = 'ws://你的服务器地址:3000/ws';
-   const USE_MOCK = false;  // 关闭前端模拟
+   const USE_MOCK = false;  // 关闭前端模拟，走后端 WebSocket
    ```
+   前端地址默认跟随当前页面主机名自动推导；需要指向别的主机时，在 `.env.local` 中设置 `VITE_SERVER_HOST`。
 
 3. 重启后端服务即可。
 
@@ -154,7 +187,7 @@ Agent/
 └── README.md            启动与配置说明
 ```
 
-启动顺序：先在 `Agent/` 下执行 `python server.py`，再启动前端。`utils/config.js` 里的 `AGENT_PORT` 取 8001。H5 下 Agent 地址按浏览器当前访问的主机名自动拼接，换网络不用改配置，小程序端回退到 `SERVER_HOST`。密钥写在 `Agent/.env` 的 `DASHSCOPE_API_KEY`，源码里不出现密钥。密钥留空时服务进入离线验收模式，RAG、工具、思维链与四条业务链路仍可运行。
+启动顺序：先在 `Agent/` 下执行 `python server.py`，再启动前端。`utils/config.js` 里的 `AGENT_PORT` 取 8001。H5 下后端与 Agent 地址都按浏览器当前访问的主机名自动拼接，换电脑/换网络不用改配置，小程序端可用 `.env.local` 的 `VITE_SERVER_HOST` 指定。密钥写在 `Agent/.env` 的 `DASHSCOPE_API_KEY`，源码里不出现密钥。密钥留空时服务进入离线验收模式，RAG、工具、思维链与四条业务链路仍可运行。
 
 外部 MCP 在 `.env` 里配 `MCP_SERVER_URL` 或 `MCP_SERVER_COMMAND`。未配置时方言与拍照链路在 S4 阶段记录降级步骤，主链路改走本地知识库。详细规则边界、接口表和验收编号见 `Agent/README.md` 与 `Agent/prompts/90_验收标准.md`。
 

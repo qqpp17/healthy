@@ -5,10 +5,27 @@
  * OneNET Master-APIkey 获取：
  *   控制台 → 产品管理 → Uv9oz0ubQZ → 产品详情 → Master-APIkey
  */
+const os = require('os');
+
+/** 自动取当前机器的局域网 IPv4，换电脑/换 WiFi 无需改配置 */
+function detectLanHost() {
+  const addresses = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const info of list || []) {
+      if (info.family === 'IPv4' && !info.internal) addresses.push(info.address);
+    }
+  }
+  return (
+    addresses.find((ip) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) ||
+    addresses[0] ||
+    'localhost'
+  );
+}
+
 module.exports = {
   port: 3000,
-  // 局域网 IP（ipconfig WLAN IPv4），供手机/小程序访问
-  lanHost: '172.16.144.177',
+  // 仅用于启动日志展示；可在环境变量 LAN_HOST 中手动覆盖
+  lanHost: process.env.LAN_HOST || detectLanHost(),
 
   dataSource: 'weart',
 

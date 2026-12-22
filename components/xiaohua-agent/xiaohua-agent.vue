@@ -453,7 +453,7 @@ async function startRecord() {
     return;
   }
   if (typeof window !== 'undefined' && window.isSecureContext === false) {
-    voiceError.value = '当前页面不是安全上下文，浏览器禁止访问麦克风。请改用 http://localhost:8080 访问本页面。';
+    voiceError.value = '当前页面不是安全上下文，浏览器禁止访问麦克风。请改用 localhost 或 https 访问本页面。';
     micDiag.value = '访问地址 ' + (typeof window !== 'undefined' ? window.location.href : '未知') + '。浏览器只允许 localhost 或 https 页面使用麦克风。';
     toast('当前访问方式禁止使用麦克风');
     return;
