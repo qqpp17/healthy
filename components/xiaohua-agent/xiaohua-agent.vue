@@ -2,8 +2,24 @@
 import { ref, computed, reactive, nextTick, watch, onMounted, onUnmounted } from 'vue';
 import { useStore } from '@/utils/store.js';
 import agentApi from '@/utils/agent-api.js';
+import userAvatarSrc from '@/common/icon/users.png';
 
 const store = useStore();
+
+// 气泡排列：split = AI 左 / 用户右（默认），same = 同侧（靠左）
+const BUBBLE_LAYOUT_KEY = 'xiaohua_bubble_layout';
+const bubbleLayout = ref('split');
+try {
+  const savedLayout = uni.getStorageSync(BUBBLE_LAYOUT_KEY);
+  if (savedLayout === 'same' || savedLayout === 'split') bubbleLayout.value = savedLayout;
+} catch (e) { /* ignore */ }
+watch(bubbleLayout, (v) => {
+  try { uni.setStorageSync(BUBBLE_LAYOUT_KEY, v); } catch (e) { /* ignore */ }
+});
+function toggleBubbleLayout() {
+  bubbleLayout.value = bubbleLayout.value === 'split' ? 'same' : 'split';
+}
+
 
 // 输入栏里的方言特征字。命中后同一条输入自动走方言识别链路，不需要切换界面。
 const DIALECT_RE = /(唔|咗|啲|嘅|瞓|翳|脑壳|耙软|困未去|勿适意|冇得|头好赤|周身骨痛|心突突|脑瓜子|浑身没劲儿|吃不得|睡不戳|食无滋味|头壳疼|夜里向|饭吃勿落|睡目|食茶|脑壳晕|涯头昏|涯睡目)/;
@@ -932,10 +948,20 @@ onUnmounted(() => {
           :class="{ ok: ttsEnabled }"
           @click="setTtsEnabled(!ttsEnabled)"
         >语音{{ ttsEnabled ? '开' : '关' }}</text>
+        <text
+          class="status-item layout-toggle"
+          @click="toggleBubbleLayout"
+        >排列{{ bubbleLayout === 'split' ? '左右' : '同侧' }}</text>
       </view>
 
       <scroll-view class="msg-list" scroll-y :scroll-top="scrollTop">
-        <view v-for="(msg, idx) in messages" :key="idx" class="msg-row" :class="msg.role">
+        <view
+          v-for="(msg, idx) in messages"
+          :key="idx"
+          class="msg-row"
+          :class="[msg.role, { 'layout-same': bubbleLayout === 'same' }]"
+        >
+          <view v-if="msg.role === 'assistant'" class="avatar avatar-ai"><view class="dg-ic ic-avatar"></view></view>
           <view class="bubble" :class="{ typing: msg.pending && !msg.steps.length }">
             <image v-if="msg.image" class="msg-image" :src="msg.image" mode="aspectFit"></image>
             <text v-if="msg.kind === 'voice'" class="msg-kind">语音消息</text>
@@ -1031,6 +1057,7 @@ onUnmounted(() => {
             <text v-if="msg.sources && msg.sources.length" class="sources">依据 {{ msg.sources.slice(0, 4).join('、') }}</text>
             <text v-if="msg.mode === 'offline'" class="mode-tag">离线模式</text>
           </view>
+          <image v-if="msg.role === 'user'" class="avatar avatar-user" :src="userAvatarSrc" mode="aspectFill"></image>
         </view>
       </scroll-view>
 
@@ -2514,6 +2541,63 @@ $mono: "Martian Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
   width: 8px;
   height: 8px;
   border: 2px solid var(--dg-panel);
+}
+
+
+/* ---- 头像 + 气泡排列设置 ---- */
+.msg-row { align-items: flex-end; }
+
+.avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.avatar-ai {
+  align-self: flex-start;
+  margin: 2px 6px 0 0;
+  background: var(--dg-select-soft);
+  border: 1px solid var(--dg-line);
+  color: var(--dg-select);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ic-avatar {
+  width: 17px;
+  height: 17px;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3.2'/%3E%3Cpath d='M12 3.8v2.6M12 17.6v2.6M3.8 12h2.6M17.6 12h2.6M6.1 6.1l1.9 1.9M16 16l1.9 1.9M17.9 6.1L16 8M8 16l-1.9 1.9'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3.2'/%3E%3Cpath d='M12 3.8v2.6M12 17.6v2.6M3.8 12h2.6M17.6 12h2.6M6.1 6.1l1.9 1.9M16 16l1.9 1.9M17.9 6.1L16 8M8 16l-1.9 1.9'/%3E%3C/svg%3E");
+}
+
+.avatar-user {
+  margin-left: 6px;
+  border: 1px solid var(--dg-line);
+  background: var(--dg-panel);
+}
+
+.msg-row.user .bubble { max-width: 82%; }
+.msg-row.assistant .bubble { max-width: 82%; }
+.panel .bubble { max-width: 80%; }
+
+/* 同侧模式：用户消息也靠左 */
+.msg-row.layout-same.user { justify-content: flex-start; }
+
+/* 排列开关 */
+.layout-toggle {
+  cursor: pointer;
+  border: 1px solid var(--dg-line);
+  color: var(--dg-fg-2);
 }
 
 </style>
