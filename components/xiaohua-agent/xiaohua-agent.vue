@@ -901,7 +901,7 @@ onUnmounted(() => {
 <template>
   <view class="ai-layer">
     <view class="fab" :class="{ active: panelOpen }" @click="togglePanel">
-      <text class="fab-spark">✦</text>
+      <view class="fab-spark dg-ic ic-spark"></view>
       <text class="fab-text">AI</text>
       <text class="fab-sub">小花</text>
       <view class="fab-status" :class="{ online: serviceOnline }"></view>
@@ -968,11 +968,14 @@ onUnmounted(() => {
             <text v-if="msg.content" class="msg-text conclusion">{{ msg.content }}</text>
             <text v-else-if="msg.pending" class="msg-text waiting">{{ msg.steps.length ? '小花正在推理，稍后给出结论…' : '小花正在整理依据…' }}</text>
             <view v-if="msg.role === 'assistant' && msg.content && !msg.pending && ttsSupported" class="tts-row">
-              <text
+              <view
                 class="tts-btn"
                 :class="{ speaking: speakingKey === (msg.uid || ('idx-' + messages.indexOf(msg))) }"
                 @click="toggleSpeak(msg)"
-              >{{ speakingKey === (msg.uid || ('idx-' + messages.indexOf(msg))) ? '⏹ 停止播报' : '🔊 播报回答' }}</text>
+              ><view
+                class="dg-ic ic-sm"
+                :class="speakingKey === (msg.uid || ('idx-' + messages.indexOf(msg))) ? 'ic-stop' : 'ic-vol'"
+              ></view>{{ speakingKey === (msg.uid || ('idx-' + messages.indexOf(msg))) ? '停止播报' : '播报回答' }}</view>
             </view>
 
             <view v-if="msg.dialect" class="inline-meta">
@@ -1053,10 +1056,10 @@ onUnmounted(() => {
         <text v-if="micDiag" class="mic-diag">{{ micDiag }}</text>
         <view class="composer-main">
           <view class="icon-btn mic-btn" :class="{ recording }" @click="toggleRecord">
-            <text class="mic-icon">{{ recording ? '⏹' : '🎤' }}</text>
+            <view class="mic-icon dg-ic" :class="recording ? 'ic-stop' : 'ic-mic'"></view>
             <text class="mic-label">{{ recording ? '松开结束' : '点我说话' }}</text>
           </view>
-          <view class="icon-btn" @click="openCamera"><text>📷</text></view>
+          <view class="icon-btn" @click="openCamera"><view class="dg-ic ic-cam"></view></view>
           <input
             v-model="inputText"
             class="text-input"
@@ -2391,6 +2394,101 @@ $mono: "Martian Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
   .panel .msg-text { color: var(--dg-fg); }
   .panel .step-detail { color: var(--dg-fg-2); }
   .bubble { color: var(--dg-fg-2); }
+}
+
+
+/* ---- 线性 SVG 图标层（替换 emoji） ---- */
+.dg-ic {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+.ic-spark {
+  width: 15px;
+  height: 15px;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5l1.9 5.6 5.6 1.9-5.6 1.9L12 18.5l-1.9-5.6-5.6-1.9 5.6-1.9z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5l1.9 5.6 5.6 1.9-5.6 1.9L12 18.5l-1.9-5.6-5.6-1.9 5.6-1.9z'/%3E%3C/svg%3E");
+}
+
+.ic-vol {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10v4h3l4.5 3.5V6.5L7 10H4z'/%3E%3Cpath d='M15 9.5a3.5 3.5 0 0 1 0 5'/%3E%3Cpath d='M17.6 7.2a7 7 0 0 1 0 9.6'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10v4h3l4.5 3.5V6.5L7 10H4z'/%3E%3Cpath d='M15 9.5a3.5 3.5 0 0 1 0 5'/%3E%3Cpath d='M17.6 7.2a7 7 0 0 1 0 9.6'/%3E%3C/svg%3E");
+}
+
+.ic-stop {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linejoin='round'%3E%3Crect x='6.5' y='6.5' width='11' height='11' rx='2'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linejoin='round'%3E%3Crect x='6.5' y='6.5' width='11' height='11' rx='2'/%3E%3C/svg%3E");
+}
+
+.ic-mic {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='2.5' width='6' height='11' rx='3'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0'/%3E%3Cpath d='M12 18v3.5'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='2.5' width='6' height='11' rx='3'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0'/%3E%3Cpath d='M12 18v3.5'/%3E%3C/svg%3E");
+}
+
+.ic-cam {
+  width: 20px;
+  height: 20px;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='7' width='18' height='13' rx='2.5'/%3E%3Ccircle cx='12' cy='13.5' r='3.6'/%3E%3Cpath d='M8.2 7l1.4-2.6h4.8L15.8 7'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='7' width='18' height='13' rx='2.5'/%3E%3Ccircle cx='12' cy='13.5' r='3.6'/%3E%3Cpath d='M8.2 7l1.4-2.6h4.8L15.8 7'/%3E%3C/svg%3E");
+}
+
+/* 悬浮球：✦ 线性星芒 */
+.fab-spark {
+  width: 15px;
+  height: 15px;
+  margin-bottom: 2px;
+  color: var(--dg-select);
+}
+
+/* 面板标题：✦ 线性星芒（替换原 ::before 文本） */
+.panel-header .title::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  background-color: var(--dg-select);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5l1.9 5.6 5.6 1.9-5.6 1.9L12 18.5l-1.9-5.6-5.6-1.9 5.6-1.9z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5l1.9 5.6 5.6 1.9-5.6 1.9L12 18.5l-1.9-5.6-5.6-1.9 5.6-1.9z'/%3E%3C/svg%3E");
+}
+
+/* 播报按钮：inline-flex 容纳图标 */
+.tts-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tts-btn .ic-sm {
+  width: 13px;
+  height: 13px;
+}
+
+/* 话筒按钮图标（白色 currentColor 自动继承） */
+.mic-icon {
+  width: 24px;
+  height: 24px;
+  font-size: 0;
+}
+
+.panel .mic-btn .mic-icon {
+  width: 26px;
+  height: 26px;
 }
 
 </style>
