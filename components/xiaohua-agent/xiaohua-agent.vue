@@ -901,9 +901,7 @@ onUnmounted(() => {
 <template>
   <view class="ai-layer">
     <view class="fab" :class="{ active: panelOpen }" @click="togglePanel">
-      <view class="fab-spark dg-ic ic-spark"></view>
       <text class="fab-text">AI</text>
-      <text class="fab-sub">小花</text>
       <view class="fab-status" :class="{ online: serviceOnline }"></view>
     </view>
 
@@ -2489,6 +2487,33 @@ $mono: "Martian Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
 .panel .mic-btn .mic-icon {
   width: 26px;
   height: 26px;
+}
+
+
+/* ---- FAB 极简：仅 AI 字样 ---- */
+.fab {
+  width: 50px;
+  height: 50px;
+  justify-content: center;
+  align-items: center;
+}
+
+.fab-text {
+  font-family: $mono;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: var(--dg-select);
+}
+
+.fab-status {
+  top: -3px;
+  right: -3px;
+  bottom: auto;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--dg-panel);
 }
 
 </style>
