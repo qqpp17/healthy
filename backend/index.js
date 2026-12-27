@@ -4,7 +4,7 @@ const WebSocket = require('ws');
 const mqtt = require('mqtt');
 const cors = require('cors');
 const config = require('./config');
-const { parseWeartData, generateWeartMockRaw } = require('./weart-parser');
+const { parseWeartData } = require('./weart-parser');
 const { startPolling, setDeviceProperty } = require('./onenet-client');
 
 const app = express();
@@ -62,8 +62,6 @@ function handleOneNetError(err) {
 }
 
 function connectOneNET() {
-  if (config.useMockData) return;
-
   onenetPollTimer = startPolling(
     config.onenet,
     (data) => {
@@ -75,10 +73,8 @@ function connectOneNET() {
 }
 
 function connectMQTT() {
-  if (config.useMockData || !config.mqtt.enabled) {
-    if (!config.useMockData && !config.mqtt.enabled) {
-      console.log('[MQTT] 已禁用，使用 OneNET HTTP 轮询 + /api/weart/data 接收数据');
-    }
+  if (!config.mqtt.enabled) {
+    console.log('[MQTT] 已禁用，使用 OneNET HTTP 轮询 + /api/weart/data 接收数据');
     return;
   }
 
@@ -196,17 +192,6 @@ function scheduleOfflineReset(reportTime, online) {
   offlineResetTimer.unref?.();
 }
 
-function startMockData() {
-  if (!config.useMockData) return;
-
-  console.log(`[MOCK] 模拟数据已启动，每 ${config.mockInterval}ms 推送一次`);
-
-  setInterval(() => {
-    const mockData = parseWeartData(generateWeartMockRaw());
-    console.log('[MOCK] weart 模拟数据:', mockData);
-    updateData(mockData);
-  }, config.mockInterval);
-}
 
 app.get('/api/health', (req, res) => {
   res.json({
@@ -214,7 +199,6 @@ app.get('/api/health', (req, res) => {
     data: {
       status: 'ok',
       dataSource: config.dataSource,
-      mock: config.useMockData,
       onenetConfigured: !!(config.onenet.apiKey || config.onenet.authorization),
       productId: config.onenet.productId,
       deviceId: config.onenet.deviceName,
@@ -377,16 +361,12 @@ server.listen(config.port, '0.0.0.0', () => {
   console.log(`  局域网:    http://${lan}:${config.port}`);
   console.log(`  WebSocket: ws://${lan}:${config.port}${config.websocket.path}`);
   console.log(`  数据源:    ${config.dataSource} (hearttest / OneNET)`);
-  console.log(`  模拟数据:  ${config.useMockData ? '开启' : '关闭'}`);
-  if (!config.useMockData) {
-    const hasKey = !!(config.onenet.apiKey || config.onenet.authorization);
-    console.log(`  OneNET:    ${hasKey ? 'HTTP 轮询已启用' : '未配置 apiKey，请配置或使用 /api/weart/data'}`);
-  }
+  const hasKey = !!(config.onenet.apiKey || config.onenet.authorization);
+  console.log(`  OneNET:    ${hasKey ? 'HTTP 轮询已启用' : '未配置 apiKey，请配置或使用 /api/weart/data'}`);
   console.log('========================================');
 
   connectOneNET();
   connectMQTT();
-  startMockData();
 });
 
 process.on('SIGINT', () => {

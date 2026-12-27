@@ -1,11 +1,11 @@
-# Agent 目录说明（DeepAgent 版）
+# agent 目录说明（DeepAgent 版）
 
 本目录承载福禄寿应用内「小花」AI 助手。运行层已从固定六阶段 CTO 链升级为 **DeepAgent** 智能体框架，服务监听 8001 端口，前端悬浮组件从这里取数据。
 
 ## 架构总览
 
 ```text
-Agent/
+agent/
 ├── server.py              FastAPI 入口，路由对话/语音/识物/每日推荐 + admin
 ├── deepagent.py           DeepAgent 框架：规划→工具→校验→反思→交付
 ├── tools.py               工具注册表（RAG/ASR/识物/每日/设备/MCP）
@@ -54,22 +54,22 @@ Agent/
 重建知识库：
 
 ```bash
-cd fulvshou/Agent
-python build_health_qa.py          # 需要 python-docx 与 _manual_raw.json
+cd agent
+python build_health_qa.py          # 需要 python-docx 与原始资料数据
 python build_dialect_guangdong.py
 ```
 
 ## 启动
 
 ```bash
-cd fulvshou/Agent
+cd agent
 pip install fastapi "uvicorn[standard]" python-dotenv python-multipart
 python server.py
 ```
 
 健康检查：`http://127.0.0.1:8001/api/health`，返回框架名、知识库、向量库、违禁词统计。
 
-密钥写在 `Agent/.env` 的 `DASHSCOPE_API_KEY`。留空时进入离线验收模式，RAG、方言、识物、画像、记忆、违禁词、admin 均可用。
+密钥写在 `agent/.env` 的 `DASHSCOPE_API_KEY`。留空时进入离线验收模式，RAG、方言、识物、画像、记忆、违禁词、admin 均可用。
 
 ## 违禁词边界
 
@@ -132,10 +132,10 @@ GET  /api/agent/mcp/tools       MCP 工具状态
 ## 验收
 
 ```bash
-cd fulvshou/Agent
+cd agent
 python selfcheck.py
 ```
 
 ## 与旧版关系
 
-`cto_chain.py` 为旧固定六阶段实现，已被 `deepagent.py` 取代，保留作对照，不再被 server 引用。`ai-server/`、`agent-server/` 为更早期脚本，如需可整体删除。
+`cto_chain.py` 为旧固定六阶段实现，已被 `deepagent.py` 取代，保留作对照，不再被 server 引用。早期 `ai-server/`、`agent-server/` 已删除。

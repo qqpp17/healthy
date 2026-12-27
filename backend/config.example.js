@@ -77,6 +77,4 @@ module.exports = {
     path: '/ws',
   },
 
-  useMockData: false,
-  mockInterval: 5000,
 };

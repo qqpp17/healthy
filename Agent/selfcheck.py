@@ -1,6 +1,6 @@
 """验收自检。按 prompts/90_验收标准.md 的编号逐条检查。
 
-运行方式：在 fulvshou/Agent 目录下执行 python selfcheck.py
+运行方式：在项目根目录执行 python agent/selfcheck.py
 任一 FAIL 时退出码为 1。脚本不需要启动服务，不需要安装 FastAPI。
 """
 
@@ -23,7 +23,8 @@ from rag import KnowledgeBase  # noqa: E402
 from tools import build_registry  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
-FRONTEND = ROOT.parent
+PROJECT = ROOT.parent
+FRONTEND = PROJECT / "frontend"
 RESULTS: list[tuple[str, str, str, str]] = []
 KEY_PATTERN = re.compile(r"sk-[A-Za-z0-9]{16,}")
 
@@ -33,14 +34,15 @@ def record(code: str, title: str, passed: bool, detail: str) -> None:
 
 
 def read(relative: str) -> str:
-    path = FRONTEND / relative
+    rel = relative.replace(chr(92), "/")
+    path = ROOT / rel[len("Agent/"):] if rel.startswith("Agent/") else FRONTEND / rel
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
 def check_config_and_keys(kb) -> None:
     env = ROOT / ".env"
     example = ROOT / ".env.example"
-    gitignore = (FRONTEND / ".gitignore").read_text(encoding="utf-8") if (FRONTEND / ".gitignore").exists() else ""
+    gitignore = (PROJECT / ".gitignore").read_text(encoding="utf-8") if (PROJECT / ".gitignore").exists() else ""
     ok = env.exists() and example.exists() and ".env" in gitignore
     ok = ok and not KEY_PATTERN.search(env.read_text(encoding="utf-8") if env.exists() else "")
     ok = ok and not KEY_PATTERN.search(example.read_text(encoding="utf-8") if example.exists() else "")

@@ -67,32 +67,8 @@ function parseWeartData(raw) {
   return null;
 }
 
-/**
- * 生成模拟 weart 硬件数据（OneNET 格式）
- */
-function generateWeartMockRaw() {
-  const heartrate = Math.floor(65 + Math.random() * 30);   // 65-95 BPM
-  const bloodoxygen = Math.floor(95 + Math.random() * 5);  // 95-99 %
-  // 姿态加速度：X 轴在 -1~1 g 之间缓慢摆动，模拟佩戴姿态变化
-  const t = Date.now() / 1000;
-  const accx = Math.round(Math.sin(t / 3) * 100) / 100;
-  const accy = Math.round(Math.cos(t / 5) * 50) / 100;
-  const accz = Math.round((1 + Math.sin(t / 7) * 0.1) * 100) / 100;
-
-  return {
-    id: String(Date.now()),
-    params: {
-      heartrate: { value: heartrate },
-      bloodoxygen: { value: bloodoxygen },
-      accx: { value: accx },
-      accy: { value: accy },
-      accz: { value: accz },
-    },
-  };
-}
 
 module.exports = {
   parseWeartData,
-  generateWeartMockRaw,
   getHealthStatus,
 };
