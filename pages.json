@@ -13,7 +13,7 @@
 			}
 		},
 		{
-			"path" : "pages/login/login",
+			"path" : "pages/login/index",
 			"style" : 
 			{
 				"navigationBarTitleText" : "登录",
@@ -21,7 +21,7 @@
 			}
 		},
 		{
-			"path" : "pages/admin/admin",
+			"path" : "pages/admin/index",
 			"style" :
 			{
 				"navigationBarTitleText" : "管理后台",
@@ -29,7 +29,7 @@
 			}
 		},
 		{
-			"path" : "pages/device/device",
+			"path" : "pages/device/index",
 			"style" : 
 			{
 				"navigationBarTitleText" : "我的设备",
@@ -37,7 +37,7 @@
 			}
 		},
 		{
-			"path" : "pages/user/user",
+			"path" : "pages/user/index",
 			"style" : 
 			{
 				"navigationBarTitleText" : "",
@@ -45,7 +45,7 @@
 			}
 		},
 		{
-			"path" : "pages/data/data",
+			"path" : "pages/data/index",
 			"style" : 
 			{
 				"navigationBarTitleText" : "数据",
@@ -53,7 +53,7 @@
 			}
 		},
 		{
-			"path" : "pages/detail/detail",
+			"path" : "pages/detail/index",
 			"style" : 
 			{
 				"navigationBarTitleText" : "",
@@ -73,15 +73,15 @@
 				"iconPath": "static/index.png",
 				"selectedIconPath": "static/index1.png"
 			}, {
-				"pagePath": "pages/data/data",
+				"pagePath": "pages/data/index",
 				"iconPath": "static/data.png",
 				"selectedIconPath": "static/data1.png"
 			}, {
-				"pagePath": "pages/detail/detail",
+				"pagePath": "pages/detail/index",
 				"iconPath": "static/detail.png",
 				"selectedIconPath": "static/detail1.png"
 			}, {
-				"pagePath": "pages/device/device",
+				"pagePath": "pages/device/index",
 				"iconPath": "static/device.png",
 				"selectedIconPath": "static/device1.png"
 			}

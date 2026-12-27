@@ -4,10 +4,12 @@ import { useStore } from '@/utils/store.js';
 import gender from "/common/icon/gender.png";
 import shield from "/common/icon/shield.png";
 import users from "/common/icon/users.png";
-import { logout } from '@/utils/auth.js';
+import { authState, isGuest, logout } from '@/utils/auth.js';
+import { bindDevice, unbindDevice } from '@/utils/device-api.js';
 
 const store = useStore();
 
+const guest = ref(false);
 const nickname = ref('用户');
 const username = ref('');
 const userGender = ref('未设置');
@@ -17,6 +19,7 @@ const deviceList = ref([]);
 
 function syncFromStore() {
   const user = store.state.user;
+  guest.value = isGuest();
   nickname.value = user.nickname;
   username.value = user.username || '';
   userGender.value = user.gender;
@@ -37,16 +40,63 @@ onMounted(() => {
   syncFromStore();
 });
 
+async function goLogin() {
+  // 先退出游客会话，再进入登录页，避免带着游客身份被送回首页
+  await logout();
+  uni.reLaunch({ url: '/pages/login/index' });
+}
+
+function addDevice() {
+  uni.showModal({
+    title: '添加设备',
+    editable: true,
+    placeholderText: '请输入设备 ID，如 hearttest',
+    confirmText: '绑定',
+    success: async (res) => {
+      if (!res.confirm) return;
+      const deviceId = (res.content || '').trim() || 'hearttest';
+      try {
+        await bindDevice(deviceId, deviceId === 'hearttest' ? 'Heart Test' : deviceId);
+        await store.fetchDevices();
+        uni.showToast({ title: '绑定成功', icon: 'success' });
+      } catch (e) {
+        uni.showToast({ title: e.message || '绑定失败', icon: 'none' });
+      }
+    },
+  });
+}
+
+function removeDevice() {
+  if (!deviceList.value.length) {
+    uni.showToast({ title: '当前没有已绑定的设备', icon: 'none' });
+    return;
+  }
+  uni.showActionSheet({
+    itemList: deviceList.value.map(d => d.name),
+    success: async (res) => {
+      const device = deviceList.value[res.tapIndex];
+      if (!device) return;
+      try {
+        await unbindDevice(device.deviceId || device.id);
+        await store.fetchDevices();
+        uni.showToast({ title: '已删除', icon: 'success' });
+      } catch (e) {
+        uni.showToast({ title: e.message || '删除失败', icon: 'none' });
+      }
+    },
+  });
+}
+
 function confirmLogout() {
   uni.showModal({
-    title: '退出登录',
-    content: '退出后需要重新登录才能查看健康数据。',
+    title: guest.value ? '退出游客模式' : '退出登录',
+    content: guest.value ? '退出后可以注册正式账号，保存你的健康数据。' : '退出后需要重新登录才能查看健康数据。',
     confirmText: '退出',
     confirmColor: '#c63f38',
     success: async (res) => {
       if (!res.confirm) return;
       await logout();
-      uni.reLaunch({ url: '/pages/login/login' });
+      uni.reLaunch({ url: '/pages/login/index' });
     },
   });
 }
@@ -65,7 +115,10 @@ function confirmLogout() {
         </view>
       </view>
       <text class="user-name">{{ nickname }}</text>
-      <text class="user-account">账号：{{ username }}</text>
+      <view class="user-identity">
+        <text class="identity-badge" :class="{ guest: guest }">{{ guest ? '游客' : '注册用户' }}</text>
+        <text v-if="!guest && username" class="user-account">账号：{{ username }}</text>
+      </view>
     </view>
 
     <!-- 用户属性列表 -->
@@ -117,15 +170,25 @@ function confirmLogout() {
 
     <!-- 底部按钮 -->
     <view class="btn-group">
-      <button class="add-device btn" hover-class="add-device-active">
-        添加设备
-      </button>
-      <button class="del-device btn" hover-class="del-device-active">
-        删除设备
-      </button>
-      <button class="logout-btn btn" hover-class="logout-btn-active" @click="confirmLogout">
-        退出登录
-      </button>
+      <template v-if="guest">
+        <button class="register-btn btn" hover-class="register-btn-active" @click="goLogin">
+          登录 / 注册正式账号
+        </button>
+        <button class="logout-btn btn" hover-class="logout-btn-active" @click="confirmLogout">
+          退出游客模式
+        </button>
+      </template>
+      <template v-else>
+        <button class="add-device btn" hover-class="add-device-active" @click="addDevice">
+          添加设备
+        </button>
+        <button class="del-device btn" hover-class="del-device-active" @click="removeDevice">
+          删除设备
+        </button>
+        <button class="logout-btn btn" hover-class="logout-btn-active" @click="confirmLogout">
+          退出登录
+        </button>
+      </template>
     </view>
 
     <xiaohua-agent />
@@ -180,8 +243,28 @@ function confirmLogout() {
     font-weight: bold;
   }
 
+  .user-identity {
+    margin-top: 16rpx;
+    display: flex;
+    align-items: center;
+
+    .identity-badge {
+      padding: 6rpx 22rpx;
+      border-radius: 999rpx;
+      background: #d8f2ed;
+      color: #30baa1;
+      font-size: 22rpx;
+      font-weight: 600;
+
+      &.guest {
+        background: #fff3e2;
+        color: #ff8a3d;
+      }
+    }
+  }
+
   .user-account {
-    margin-top: 12rpx;
+    margin-left: 16rpx;
     font-size: 26rpx;
     color: #7b8f8f;
   }
@@ -233,7 +316,7 @@ function confirmLogout() {
 }
 
 .device-section {
-  margin-bottom: 300rpx;
+  margin-bottom: 40rpx;
 
   .device-list {
     margin-top: 20rpx;
@@ -276,18 +359,15 @@ function confirmLogout() {
 
 .btn-group {
   width: 100%;
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 100rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 30rpx 30rpx;
-  background-color: rgba(255, 255, 255, 0.95);
+  box-sizing: border-box;
+  padding: 10rpx 0 40rpx;
 
   .btn {
     width: 100%;
+    box-sizing: border-box;
     padding: 20rpx 0;
     border-radius: 20rpx;
     color: #fff;
@@ -301,6 +381,15 @@ function confirmLogout() {
 
   .add-device-active {
     background-color: darken(#FF7443, 10%);
+    color: #eee;
+  }
+
+  .register-btn {
+    background-color: #30BAA1;
+  }
+
+  .register-btn-active {
+    background-color: darken(#30BAA1, 10%);
     color: #eee;
   }
 

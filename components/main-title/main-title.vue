@@ -1,5 +1,5 @@
 <script setup>
-defineProps({
+const props = defineProps({
 	title: {
 		type: String,
 		required: true
@@ -7,14 +7,30 @@ defineProps({
 	subTitle: {
 		type: String,
 		default: "更多"
+	},
+	// 点击右侧文字时跳转到哪个页面（tabBar 页面用 switchTab）
+	moreUrl: {
+		type: String,
+		default: ""
 	}
 });
+
+const emit = defineEmits(['more']);
+
+function onMore() {
+	emit('more');
+	if (!props.moreUrl) return;
+	uni.switchTab({
+		url: props.moreUrl,
+		fail: () => uni.navigateTo({ url: props.moreUrl }),
+	});
+}
 </script>
 
 <template>
 	<view class="main-title">
 		<text class="title">{{ title }}</text>
-		<text class="sub-title">{{ subTitle }}</text>
+		<text v-if="subTitle" class="sub-title" :class="{ clickable: props.moreUrl }" @click="onMore">{{ subTitle }}</text>
 	</view>
 </template>
 
@@ -30,6 +46,9 @@ defineProps({
 	.sub-title {
 		color: #b7bbc1;
 		font-size: 28rpx;
+	}
+	.clickable:active {
+		color: #30BAA1;
 	}
 }
 </style>

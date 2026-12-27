@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onMounted, computed } from 'vue';
+import { ref, watch, onMounted, computed, getCurrentInstance } from 'vue';
 import { useStore } from '@/utils/store.js';
 import { getHeartRateClass, getBloodOxygenClass } from '@/utils/tool.js';
 
@@ -14,6 +14,86 @@ const status = ref('等待数据');
 const battery = ref(100);
 
 const history = ref([]);
+
+// 趋势图没有数据时用 0 基线占位，避免空白卡片让人误以为还在加载
+const displayHistory = computed(() => {
+  if (history.value.length > 0) return history.value.slice(-8);
+  return Array.from({ length: 8 }, () => ({ heartRate: 0 }));
+});
+
+function barHeight(item) {
+  const v = Math.max(0, Math.min(100, ((item.heartRate - 40) / 80) * 100));
+  return v + '%';
+}
+
+// ---------------- 姿态检测（加速度 X 轴动态坐标图） ----------------
+const instance = getCurrentInstance();
+const accX = ref(0);
+const accY = ref(0);
+const accZ = ref(0);
+const accSamples = ref([]);
+const chartWidth = ref(300);
+const chartHeight = ref(120);
+let accCtx = null;
+const ACC_RANGE = 1.5; // 纵轴 ±1.5g
+
+function measureChart() {
+  const sys = uni.getSystemInfoSync();
+  const rpx2px = sys.windowWidth / 750;
+  chartWidth.value = Math.floor(630 * rpx2px);
+  chartHeight.value = Math.floor(240 * rpx2px);
+}
+
+function drawAccChart() {
+  const w = chartWidth.value;
+  const h = chartHeight.value;
+  if (!accCtx) accCtx = uni.createCanvasContext('accChart', instance.proxy);
+  const ctx = accCtx;
+  ctx.clearRect(0, 0, w, h);
+
+  // 网格与坐标轴
+  const zeroY = h / 2;
+  ctx.setStrokeStyle('#eef1f5');
+  ctx.setLineWidth(1);
+  [0.25, 0.75].forEach((ratio) => {
+    ctx.beginPath();
+    ctx.moveTo(0, h * ratio);
+    ctx.lineTo(w, h * ratio);
+    ctx.stroke();
+  });
+  ctx.setStrokeStyle('#c9d2dd');
+  ctx.setLineDash([4, 4], 0);
+  ctx.beginPath();
+  ctx.moveTo(0, zeroY);
+  ctx.lineTo(w, zeroY);
+  ctx.stroke();
+  ctx.setLineDash([], 0);
+
+  // X 轴加速度折线（无数据时画 0 直线）
+  const samples = accSamples.value.length ? accSamples.value : new Array(40).fill(0);
+  const step = samples.length > 1 ? w / (samples.length - 1) : w;
+  ctx.setStrokeStyle('#30BAA1');
+  ctx.setLineWidth(2);
+  ctx.beginPath();
+  samples.forEach((v, i) => {
+    const clamped = Math.max(-ACC_RANGE, Math.min(ACC_RANGE, v));
+    const x = i * step;
+    const y = zeroY - (clamped / ACC_RANGE) * (h / 2 - 6);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // 最新值圆点
+  const last = samples[samples.length - 1];
+  const lastY = zeroY - (Math.max(-ACC_RANGE, Math.min(ACC_RANGE, last)) / ACC_RANGE) * (h / 2 - 6);
+  ctx.setFillStyle('#30BAA1');
+  ctx.beginPath();
+  ctx.arc(w - 2, lastY, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.draw();
+}
 
 function getDayNum(offset) {
   const d = new Date();
@@ -39,7 +119,12 @@ function syncFromStore() {
   bloodOxygen.value = data.bloodOxygen;
   status.value = data.status;
   battery.value = data.battery;
+  accX.value = data.accX || 0;
+  accY.value = data.accY || 0;
+  accZ.value = data.accZ || 0;
   history.value = [...store.state.history];
+  accSamples.value = history.value.slice(-40).map(h => h.accX || 0);
+  drawAccChart();
 }
 
 watch(() => store.state.deviceData, () => {
@@ -51,6 +136,7 @@ watch(() => store.state.history, () => {
 }, { deep: true });
 
 onMounted(() => {
+  measureChart();
   syncFromStore();
 });
 </script>
@@ -100,17 +186,38 @@ onMounted(() => {
         <view class="chart-title">心率趋势</view>
         <view class="chart-bars">
           <view
-            v-for="(item, idx) in history.slice(-8)"
+            v-for="(item, idx) in displayHistory"
             :key="idx"
             class="bar-item"
           >
             <view
               class="bar"
-              :style="{ height: ((item.heartRate - 40) / 80 * 100) + '%' }"
+              :style="{ height: barHeight(item) }"
               :class="getHeartRateClass(item.heartRate)"
             ></view>
           </view>
         </view>
+      </view>
+    </view>
+
+    <!-- 姿态检测：加速度 X 轴动态坐标图 -->
+    <view class="posture-card">
+      <view class="posture-head">
+        <text class="posture-title">姿态检测</text>
+        <text class="posture-cur">X {{ accX.toFixed(2) }}g · Y {{ accY.toFixed(2) }}g · Z {{ accZ.toFixed(2) }}g</text>
+      </view>
+      <view class="posture-body">
+        <view class="axis-labels">
+          <text>+1.5g</text>
+          <text>0</text>
+          <text>-1.5g</text>
+        </view>
+        <canvas
+          canvas-id="accChart"
+          id="accChart"
+          class="acc-chart"
+          :style="{ width: chartWidth + 'px', height: chartHeight + 'px' }"
+        ></canvas>
       </view>
     </view>
 
@@ -291,6 +398,52 @@ onMounted(() => {
           &.low { background-color: #4488ff; }
         }
       }
+    }
+  }
+}
+
+.posture-card {
+  margin-top: 30rpx;
+  background-color: #fff;
+  border-radius: 20rpx;
+  padding: 30rpx;
+
+  .posture-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20rpx;
+
+    .posture-title {
+      font-size: 30rpx;
+      font-weight: 700;
+      color: #233a58;
+    }
+
+    .posture-cur {
+      font-size: 22rpx;
+      color: #999;
+    }
+  }
+
+  .posture-body {
+    display: flex;
+    align-items: stretch;
+
+    .axis-labels {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 2px 8rpx 2px 0;
+
+      text {
+        font-size: 20rpx;
+        color: #c0c6cd;
+      }
+    }
+
+    .acc-chart {
+      flex: 1;
     }
   }
 }

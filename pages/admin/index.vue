@@ -138,7 +138,10 @@
 				<!-- 账号管理 -->
 				<view v-if="active === 'accounts'">
 					<view class="panel">
-						<text class="panel-t">新建账号</text>
+					<view class="row-between">
+						<text class="panel-t">后台账号</text>
+						<button class="btn tiny" @click="refreshActive">刷新数据</button>
+					</view>
 						<view class="add-row">
 							<input class="ipt flex1" v-model="newUser.username" placeholder="用户名" />
 							<input class="ipt flex1" v-model="newUser.password" placeholder="密码" />
@@ -157,7 +160,7 @@
 						</view>
 					</view>
 					<view class="panel">
-						<text class="panel-t">账号列表（{{ users.length }}）</text>
+					<text class="panel-t">后台账号列表（{{ users.length }}）</text>
 						<view v-for="u in users" :key="u.username" class="user-row">
 							<view>
 								<text class="line strong">{{ u.username }}</text>
@@ -166,6 +169,30 @@
 							<button v-if="u.username !== 'admin'" class="btn tiny danger" @click="deleteUser(u.username)">删除</button>
 						</view>
 					</view>
+
+				<!-- 小程序端注册用户 -->
+				<view class="panel">
+					<view class="row-between">
+						<text class="panel-t">小程序用户（{{ appUsers.length }}）</text>
+						<button class="btn tiny" @click="loadAppUsers">刷新数据</button>
+					</view>
+					<view class="add-row">
+						<input class="ipt flex1" v-model="newAppUser.username" placeholder="用户名" />
+						<input class="ipt flex1" v-model="newAppUser.password" placeholder="密码（至少 6 位）" />
+					</view>
+					<view class="add-row">
+						<input class="ipt flex1" v-model="newAppUser.nickname" placeholder="昵称（选填）" />
+						<button class="btn small" @click="createAppUser">创建用户</button>
+					</view>
+					<view v-if="!appUsers.length" class="line small" style="margin-top: 16rpx;">暂无注册用户</view>
+					<view v-for="u in appUsers" :key="u.id" class="user-row">
+						<view>
+							<text class="line strong">{{ u.nickname || u.username }}</text>
+							<text class="line small">账号 {{ u.username }} ｜ {{ u.created_at || '注册时间未知' }}</text>
+						</view>
+						<button class="btn tiny danger" @click="deleteAppUser(u)">删除</button>
+					</view>
+				</view>
 				</view>
 
 				<view class="pad-bottom" />
@@ -175,7 +202,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import config from '../../utils/config.js';
 
 const AGENT = config.AGENT_BASE_URL;
@@ -193,6 +220,8 @@ const replyText = ref('');
 const newInputWord = ref('');
 const newOutputWord = ref('');
 const users = ref([]);
+const appUsers = ref([]);
+const newAppUser = ref({ username: '', password: '', nickname: '' });
 const roleOptions = [
 	{ value: 'super_admin', label: '超级管理员' },
 	{ value: 'analyst', label: '数据分析员' },
@@ -262,7 +291,16 @@ async function loadAll() {
 		if (r.status === 200) stat.value = r.data;
 	}
 	if (hasPerm('moderation:read')) await loadModeration();
-	if (hasPerm('user:manage')) await loadUsers();
+	if (hasPerm('user:manage')) {
+		await loadUsers();
+		await loadAppUsers();
+	}
+}
+
+/** 按当前菜单重新拉取数据，保证看到的就是最新的。 */
+async function refreshActive() {
+	await loadAll();
+	uni.showToast({ title: '已刷新', icon: 'none' });
 }
 
 async function loadModeration() {
@@ -311,7 +349,44 @@ async function deleteUser(username) {
 	else uni.showToast({ title: r.data.detail || '删除失败', icon: 'none' });
 }
 
+async function loadAppUsers() {
+	const r = await api('GET', '/api/admin/app-users');
+	if (r.status === 200) appUsers.value = r.data.users || [];
+}
+
+async function createAppUser() {
+	const { username, password } = newAppUser.value;
+	if (!username.trim() || !password) { uni.showToast({ title: '请填写用户名和密码', icon: 'none' }); return; }
+	const r = await api('POST', '/api/admin/app-users', newAppUser.value);
+	if (r.status === 200) {
+		uni.showToast({ title: '已创建', icon: 'success' });
+		newAppUser.value = { username: '', password: '', nickname: '' };
+		await loadAppUsers();
+	} else {
+		uni.showToast({ title: r.data.detail || '创建失败', icon: 'none' });
+	}
+}
+
+function deleteAppUser(u) {
+	uni.showModal({
+		title: '删除用户',
+		content: `确定删除「${u.nickname || u.username}」吗？该用户的登录账号将被移除。`,
+		confirmText: '删除',
+		confirmColor: '#d9534f',
+		success: async (res) => {
+			if (!res.confirm) return;
+			const r = await api('DELETE', '/api/admin/app-users/' + u.id);
+			if (r.status === 200) { uni.showToast({ title: '已删除', icon: 'success' }); await loadAppUsers(); }
+			else uni.showToast({ title: r.data.detail || '删除失败', icon: 'none' });
+		},
+	});
+}
+
 onMounted(() => {});
+
+watch(active, () => {
+	if (token.value) loadAll();
+});
 </script>
 
 <style lang="scss" scoped>

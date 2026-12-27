@@ -1,9 +1,10 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue';
-import { hasSession, login, register, restoreSession } from '@/utils/auth.js';
+import { hasSession, isGuest, login, loginGuest, register, restoreSession } from '@/utils/auth.js';
 
 const mode = ref('login');
 const loading = ref(false);
+const guestLoading = ref(false);
 const errorText = ref('');
 const form = reactive({
   username: '',
@@ -62,8 +63,24 @@ async function submit() {
   }
 }
 
+async function enterAsGuest() {
+  if (loading.value || guestLoading.value) return;
+  errorText.value = '';
+  guestLoading.value = true;
+  try {
+    await loginGuest();
+    uni.showToast({ title: '已进入游客模式', icon: 'none' });
+    setTimeout(enterApp, 250);
+  } catch (error) {
+    errorText.value = error.message || '游客进入失败，请稍后重试';
+  } finally {
+    guestLoading.value = false;
+  }
+}
+
 onMounted(async () => {
-  if (hasSession() && await restoreSession()) enterApp();
+  // 游客会话不自动进入：游客点「去登录」应停留在登录页，而不是被弹回首页
+  if (hasSession() && !isGuest() && await restoreSession()) enterApp();
 });
 </script>
 
@@ -78,8 +95,8 @@ onMounted(async () => {
 
       <view class="login-card">
         <view class="mode-tabs">
-          <view class="mode-tab" :class="{ active: mode === 'login' }" @click="switchMode('login')">登录</view>
-          <view class="mode-tab" :class="{ active: mode === 'register' }" @click="switchMode('register')">注册</view>
+          <view class="mode-tab" :class="{ active: mode === 'login' }" @click="switchMode('login')">账号登录</view>
+          <view class="mode-tab" :class="{ active: mode === 'register' }" @click="switchMode('register')">注册账号</view>
         </view>
 
         <view class="field">
@@ -145,6 +162,19 @@ onMounted(async () => {
         </view>
       </view>
 
+      <view class="guest-card">
+        <view class="guest-info">
+          <view class="guest-badge">游</view>
+          <view class="guest-text">
+            <text class="guest-title">游客模式</text>
+            <text class="guest-sub">不用注册，先进去看看；聊天记录不会长期保存</text>
+          </view>
+        </view>
+        <button class="guest-btn" :loading="guestLoading" :disabled="guestLoading" hover-class="guest-active" @click="enterAsGuest">
+          先逛逛
+        </button>
+      </view>
+
       <text class="security-note">密码经过加密保存，仅用于登录福禄寿小程序</text>
     </view>
   </view>
@@ -153,9 +183,9 @@ onMounted(async () => {
 <style lang="scss" scoped>
 .login-view {
   min-height: 100vh;
-  padding: 72rpx 36rpx 48rpx;
+  padding: 64rpx 30rpx 48rpx;
   box-sizing: border-box;
-  background: linear-gradient(160deg, #e3f6f1 0%, #f5faf9 48%, #eef5ff 100%);
+  background: #f3f4f4;
 }
 
 .login-shell {
@@ -168,69 +198,68 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin-bottom: 46rpx;
+  margin-bottom: 40rpx;
 }
 
 .brand-mark {
-  width: 132rpx;
-  height: 132rpx;
-  border-radius: 36rpx;
-  background: linear-gradient(135deg, #30baa1, #238f83);
+  width: 128rpx;
+  height: 128rpx;
+  border-radius: 32rpx;
+  background: #30baa1;
   color: #fff;
-  font-size: 70rpx;
+  font-size: 68rpx;
   font-weight: 800;
-  line-height: 132rpx;
+  line-height: 128rpx;
   text-align: center;
-  box-shadow: 0 16rpx 36rpx rgba(48, 186, 161, 0.24);
+  box-shadow: 0 12rpx 28rpx rgba(48, 186, 161, 0.25);
 }
 
 .brand-name {
-  margin-top: 28rpx;
+  margin-top: 26rpx;
   font-size: 44rpx;
   font-weight: 700;
-  color: #173a3a;
+  color: #233a58;
 }
 
 .brand-sub {
-  margin-top: 12rpx;
+  margin-top: 10rpx;
   font-size: 26rpx;
-  color: #688182;
+  color: #999;
 }
 
 .login-card {
-  padding: 34rpx 34rpx 38rpx;
-  border-radius: 32rpx;
+  padding: 32rpx 32rpx 36rpx;
+  border-radius: 20rpx;
   background: #fff;
-  box-shadow: 0 18rpx 48rpx rgba(31, 78, 78, 0.1);
 }
 
 .mode-tabs {
   display: flex;
-  padding: 8rpx;
-  margin-bottom: 34rpx;
-  border-radius: 18rpx;
-  background: #eef5f4;
+  padding: 6rpx;
+  margin-bottom: 32rpx;
+  border-radius: 14rpx;
+  background: #f3f4f4;
 }
 
 .mode-tab {
   flex: 1;
-  height: 70rpx;
-  line-height: 70rpx;
+  height: 72rpx;
+  line-height: 72rpx;
   text-align: center;
-  border-radius: 14rpx;
+  border-radius: 10rpx;
   font-size: 30rpx;
-  color: #718483;
+  color: #999;
 
   &.active {
     background: #fff;
-    color: #168c7d;
+    color: #233a58;
     font-weight: 700;
-    box-shadow: 0 4rpx 14rpx rgba(35, 105, 96, 0.1);
+    box-shadow: 0 2rpx 10rpx rgba(35, 58, 88, 0.08);
   }
 }
 
 .field {
-  margin-bottom: 26rpx;
+  margin-bottom: 24rpx;
 }
 
 .field-label {
@@ -238,24 +267,24 @@ onMounted(async () => {
   margin-bottom: 12rpx;
   font-size: 28rpx;
   font-weight: 600;
-  color: #2d4545;
+  color: #333;
 }
 
 .field-input {
   height: 88rpx;
   padding: 0 26rpx;
-  border: 2rpx solid #dbe8e6;
-  border-radius: 18rpx;
-  background: #fbfdfd;
+  border: 2rpx solid #e6e9ec;
+  border-radius: 14rpx;
+  background: #fafbfc;
   font-size: 32rpx;
-  color: #1f3333;
+  color: #333;
   box-sizing: border-box;
 }
 
 .error-box {
-  margin: 4rpx 0 24rpx;
-  padding: 18rpx 22rpx;
-  border-radius: 14rpx;
+  margin: 2rpx 0 22rpx;
+  padding: 16rpx 22rpx;
+  border-radius: 12rpx;
   background: #fff1f0;
   color: #c63f38;
   font-size: 27rpx;
@@ -266,14 +295,14 @@ onMounted(async () => {
   width: 100%;
   height: 92rpx;
   line-height: 92rpx;
-  margin-top: 10rpx;
+  margin-top: 8rpx;
   border: 0;
-  border-radius: 20rpx;
-  background: linear-gradient(135deg, #30baa1, #218c96);
+  border-radius: 14rpx;
+  background: #30baa1;
   color: #fff;
   font-size: 34rpx;
   font-weight: 700;
-  box-shadow: 0 12rpx 28rpx rgba(38, 153, 143, 0.22);
+  box-shadow: 0 10rpx 24rpx rgba(48, 186, 161, 0.25);
 
   &::after {
     border: 0;
@@ -281,20 +310,92 @@ onMounted(async () => {
 }
 
 .submit-active {
-  opacity: 0.86;
+  opacity: 0.85;
 }
 
 .switch-line {
-  margin-top: 30rpx;
+  margin-top: 28rpx;
   text-align: center;
   font-size: 27rpx;
-  color: #718483;
+  color: #999;
 }
 
 .switch-link {
   margin-left: 10rpx;
-  color: #168f82;
+  color: #30baa1;
   font-weight: 700;
+}
+
+.guest-card {
+  margin-top: 24rpx;
+  padding: 26rpx 28rpx;
+  border-radius: 20rpx;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.guest-info {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  margin-right: 24rpx;
+}
+
+.guest-badge {
+  width: 72rpx;
+  height: 72rpx;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #d8f2ed;
+  color: #30baa1;
+  font-size: 34rpx;
+  font-weight: 700;
+  line-height: 72rpx;
+  text-align: center;
+  margin-right: 20rpx;
+}
+
+.guest-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.guest-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #333;
+}
+
+.guest-sub {
+  margin-top: 6rpx;
+  font-size: 23rpx;
+  line-height: 1.5;
+  color: #999;
+}
+
+.guest-btn {
+  flex-shrink: 0;
+  width: 168rpx;
+  height: 68rpx;
+  line-height: 68rpx;
+  margin: 0;
+  padding: 0;
+  border: 2rpx solid #30baa1;
+  border-radius: 999rpx;
+  background: #fff;
+  color: #30baa1;
+  font-size: 28rpx;
+  font-weight: 600;
+
+  &::after {
+    border: 0;
+  }
+}
+
+.guest-active {
+  background: #eef9f6;
 }
 
 .security-note {
@@ -303,6 +404,6 @@ onMounted(async () => {
   text-align: center;
   font-size: 24rpx;
   line-height: 1.6;
-  color: #7e9292;
+  color: #999;
 }
 </style>

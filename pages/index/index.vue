@@ -7,6 +7,7 @@ import config from '@/utils/config.js';
 const store = useStore();
 const searchContent = ref('');
 
+const hasDevice = ref(false);
 const heartRate = ref(0);
 const bloodOxygen = ref(0);
 const status = ref('等待数据');
@@ -25,6 +26,7 @@ function formatTime(ts) {
 
 function syncFromStore() {
   const data = store.state.deviceData;
+  hasDevice.value = store.state.devices.length > 0;
   heartRate.value = data.heartRate;
   bloodOxygen.value = data.bloodOxygen;
   status.value = data.status;
@@ -34,6 +36,10 @@ function syncFromStore() {
 }
 
 watch(() => store.state.deviceData, () => {
+  syncFromStore();
+}, { deep: true });
+
+watch(() => store.state.devices, () => {
   syncFromStore();
 }, { deep: true });
 
@@ -51,45 +57,48 @@ onMounted(() => {
     </view>
 
     <view class="device-box">
-      <main-title title="设备状态" :subTitle="online ? '在线' : '离线'" />
+      <main-title title="设备状态" :subTitle="hasDevice ? (online ? '在线' : '离线') : '-'" />
       <view class="menu">
         <view class="menu-item">
           <view class="icon-bg" style="background: #ffe5dc;">
             <image class="icon" src="@/common/icon/heart.png"></image>
           </view>
           <text class="describe">心率</text>
-          <text class="value" :class="getHeartRateClass(heartRate)">{{ heartRate }}</text>
+          <text v-if="hasDevice" class="value" :class="getHeartRateClass(heartRate)">{{ heartRate }}</text>
+          <text v-else class="value">-</text>
         </view>
         <view class="menu-item">
           <view class="icon-bg" style="background: #d8f2ed;">
             <image class="icon" src="@/common/icon/temperature.png"></image>
           </view>
           <text class="describe">血氧</text>
-          <text class="value" :class="getBloodOxygenClass(bloodOxygen)">{{ bloodOxygen }}%</text>
+          <text v-if="hasDevice" class="value" :class="getBloodOxygenClass(bloodOxygen)">{{ bloodOxygen }}%</text>
+          <text v-else class="value">-</text>
         </view>
         <view class="menu-item">
           <view class="icon-bg" style="background: #d3f2fc;">
             <image class="icon" src="@/common/icon/status.png"></image>
           </view>
           <text class="describe">状态</text>
-          <text class="value">{{ status }}</text>
+          <text class="value">{{ hasDevice ? status : '-' }}</text>
         </view>
         <view class="menu-item">
           <view class="icon-bg" style="background: #dce4ff;">
             <image class="icon" src="@/common/icon/position.png"></image>
           </view>
           <text class="describe">设备</text>
-          <text class="value">{{ deviceId }}</text>
+          <text class="value">{{ hasDevice ? deviceId : '-' }}</text>
         </view>
       </view>
     </view>
 
     <view class="detail-box">
       <view class="detail-item">
-        <main-title title="心率" />
+        <!-- 「更多」入口后期扩展详情页时再开放：moreUrl="/pages/data/index" -->
+        <main-title title="心率" subTitle="" />
         <view class="data-card">
           <view class="card-value">
-            <text class="big-num" :class="getHeartRateClass(heartRate)">{{ heartRate }}</text>
+            <text class="big-num" :class="hasDevice ? getHeartRateClass(heartRate) : ''">{{ hasDevice ? heartRate : '-' }}</text>
             <text class="unit">BPM</text>
           </view>
           <view class="card-range">
@@ -99,10 +108,10 @@ onMounted(() => {
       </view>
 
       <view class="detail-item">
-        <main-title title="血氧" />
+        <main-title title="血氧" subTitle="" />
         <view class="data-card">
           <view class="card-value">
-            <text class="big-num" :class="getBloodOxygenClass(bloodOxygen)">{{ bloodOxygen }}</text>
+            <text class="big-num" :class="hasDevice ? getBloodOxygenClass(bloodOxygen) : ''">{{ hasDevice ? bloodOxygen : '-' }}</text>
             <text class="unit">%</text>
           </view>
           <view class="card-range">
@@ -112,19 +121,20 @@ onMounted(() => {
       </view>
 
       <view class="detail-item">
-        <main-title title="设备" />
+        <main-title title="设备" subTitle="" />
         <view class="data-card device-card">
           <view class="device-row">
             <text class="label">设备名称</text>
-            <text class="val">{{ deviceName }}</text>
+            <text class="val">{{ hasDevice ? deviceName : '-' }}</text>
           </view>
           <view class="device-row">
             <text class="label">在线状态</text>
-            <text class="val" :class="online ? 'online' : 'offline'">{{ online ? '在线' : '离线' }}</text>
+            <text v-if="hasDevice" class="val" :class="online ? 'online' : 'offline'">{{ online ? '在线' : '离线' }}</text>
+            <text v-else class="val">-</text>
           </view>
           <view class="device-row">
             <text class="label">最后更新</text>
-            <text class="val">{{ lastUpdate }}</text>
+            <text class="val">{{ hasDevice ? lastUpdate : '-' }}</text>
           </view>
         </view>
       </view>

@@ -29,11 +29,14 @@ function getUserId() {
   return id;
 }
 
-/** 登录账号绑定长期画像；退出后清空，让匿名会话使用新的临时用户 ID。 */
+/** 登录账号绑定长期画像；退出后清空，让匿名会话使用新的临时用户 ID。
+ *  用户 ID 变化时同时重置会话 ID，避免不同账号共用同一段短期记忆与画像上下文。 */
 export function setUserId(id) {
   const value = String(id || '').trim();
+  const prev = uni.getStorageSync(USER_KEY) || '';
   if (value) uni.setStorageSync(USER_KEY, value);
   else uni.removeStorageSync(USER_KEY);
+  if (value !== prev) uni.removeStorageSync(SESSION_KEY);
 }
 
 function buildDeviceContext(deviceData) {

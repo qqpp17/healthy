@@ -7,7 +7,7 @@ defineProps({
 });
 
 function openUserCenter() {
-	uni.navigateTo({ url: '/pages/user/user' });
+	uni.navigateTo({ url: '/pages/user/index' });
 }
 </script>
 

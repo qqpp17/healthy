@@ -103,6 +103,21 @@ export async function register(username, password, nickname = '') {
   return body.user;
 }
 
+/** 游客一键进入：拿到的是内存态游客会话，可随时退出再注册正式账号。 */
+export async function loginGuest() {
+  const body = await request('/api/auth/guest', {
+    method: 'POST',
+    data: {},
+    auth: false,
+  });
+  saveSession(body.token, body.user);
+  return body.user;
+}
+
+export function isGuest() {
+  return Boolean(authState.user && (authState.user.is_guest || authState.user.role === 'guest'));
+}
+
 export async function restoreSession() {
   if (!authState.token) {
     authState.ready = true;
@@ -140,6 +155,8 @@ export default {
   hasSession,
   login,
   register,
+  loginGuest,
+  isGuest,
   restoreSession,
   logout,
 };

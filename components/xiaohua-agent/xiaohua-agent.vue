@@ -47,7 +47,11 @@ const cameraFacing = ref('environment');
 const cameraError = ref('');
 const cameraLoading = ref(false);
 
-const deviceData = computed(() => store.state.deviceData);
+// 设备上下文按账号隔离：只有绑定了设备的账号才把设备数据带给小花，
+// 游客和未绑定设备的账号不会看到/发送其他用户的设备数据。
+const deviceData = computed(() => (
+  store.state.devices.length > 0 ? store.state.deviceData : null
+));
 const deviceHint = computed(() => {
   const d = deviceData.value;
   if (!d || !d.heartRate) return '等待设备数据';

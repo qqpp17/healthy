@@ -14,6 +14,9 @@ app.use(express.json());
 let latestData = {
   heartRate: 0,
   bloodOxygen: 0,
+  accX: 0,
+  accY: 0,
+  accZ: 0,
   status: '等待数据',
   battery: 100,
   deviceName: 'Heart Test',
@@ -135,6 +138,9 @@ function updateData(data) {
   const next = {
     heartRate: online ? (data.heartRate ?? latestData.heartRate) : 0,
     bloodOxygen: online ? (data.bloodOxygen ?? latestData.bloodOxygen) : 0,
+    accX: online ? (data.accX ?? latestData.accX) : 0,
+    accY: online ? (data.accY ?? latestData.accY) : 0,
+    accZ: online ? (data.accZ ?? latestData.accZ) : 0,
     status: online ? (data.status ?? latestData.status) : '设备离线',
     battery: data.battery ?? latestData.battery,
     deviceName: data.deviceName ?? latestData.deviceName,

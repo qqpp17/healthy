@@ -24,8 +24,11 @@ function parseWeartData(raw) {
   if (raw.params) {
     const hr = raw.params.heartrate?.value ?? raw.params.heartRate?.value;
     const spo2 = raw.params.bloodoxygen?.value ?? raw.params.bloodOxygen?.value;
+    const accx = raw.params.accx?.value ?? raw.params.accX?.value;
+    const accy = raw.params.accy?.value ?? raw.params.accY?.value;
+    const accz = raw.params.accz?.value ?? raw.params.accZ?.value;
 
-    if (hr == null && spo2 == null) return null;
+    if (hr == null && spo2 == null && accx == null && accy == null && accz == null) return null;
 
     const heartRate = Number(hr) || 0;
     const bloodOxygen = Number(spo2) || 0;
@@ -33,6 +36,9 @@ function parseWeartData(raw) {
     return {
       heartRate,
       bloodOxygen,
+      accX: accx == null ? undefined : Number(accx) || 0,
+      accY: accy == null ? undefined : Number(accy) || 0,
+      accZ: accz == null ? undefined : Number(accz) || 0,
       status: getHealthStatus(heartRate, bloodOxygen),
       battery: raw.battery ?? 100,
       deviceName: 'Heart Test',
@@ -47,6 +53,9 @@ function parseWeartData(raw) {
     return {
       heartRate,
       bloodOxygen,
+      accX: raw.accX != null ? Number(raw.accX) : undefined,
+      accY: raw.accY != null ? Number(raw.accY) : undefined,
+      accZ: raw.accZ != null ? Number(raw.accZ) : undefined,
       status: raw.status ?? getHealthStatus(heartRate, bloodOxygen),
       battery: raw.battery ?? 100,
       deviceName: raw.deviceName ?? 'Heart Test',
@@ -64,12 +73,20 @@ function parseWeartData(raw) {
 function generateWeartMockRaw() {
   const heartrate = Math.floor(65 + Math.random() * 30);   // 65-95 BPM
   const bloodoxygen = Math.floor(95 + Math.random() * 5);  // 95-99 %
+  // 姿态加速度：X 轴在 -1~1 g 之间缓慢摆动，模拟佩戴姿态变化
+  const t = Date.now() / 1000;
+  const accx = Math.round(Math.sin(t / 3) * 100) / 100;
+  const accy = Math.round(Math.cos(t / 5) * 50) / 100;
+  const accz = Math.round((1 + Math.sin(t / 7) * 0.1) * 100) / 100;
 
   return {
     id: String(Date.now()),
     params: {
       heartrate: { value: heartrate },
       bloodoxygen: { value: bloodoxygen },
+      accx: { value: accx },
+      accy: { value: accy },
+      accz: { value: accz },
     },
   };
 }

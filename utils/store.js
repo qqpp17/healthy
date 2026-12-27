@@ -5,7 +5,8 @@
 import { reactive, readonly, watch } from 'vue';
 import config from './config.js';
 import api from './api.js';
-import { authState } from './auth.js';
+import { authState, isGuest } from './auth.js';
+import { getBoundDevices } from './device-api.js';
 
 const GUEST_USER = {
   nickname: '用户',
@@ -15,22 +16,28 @@ const GUEST_USER = {
 };
 
 // ============ 响应式状态 ============
-const state = reactive({
-  deviceData: {
+function zeroDeviceData() {
+  return {
     heartRate: 0,
     bloodOxygen: 0,
+    accX: 0,
+    accY: 0,
+    accZ: 0,
     status: '等待数据',
     battery: 100,
     deviceName: config.DEVICE_NAME,
     online: false,
     timestamp: Date.now(),
-  },
+  };
+}
+
+const state = reactive({
+  deviceData: zeroDeviceData(),
 
   history: [],
 
-  devices: [
-    { id: 1, name: config.DEVICE_NAME, battery: 100, online: false },
-  ],
+  // 设备列表按账号隔离：只含当前账号绑定的设备，游客为空
+  devices: [],
 
   user: { ...GUEST_USER },
 
@@ -53,6 +60,44 @@ function syncAuthUser() {
 }
 
 watch(() => authState.user, syncAuthUser, { deep: true, immediate: true });
+
+/** 当前账号能否看到实时设备数据：必须绑定了正在上报的那台设备 */
+function canSeeDeviceData() {
+  if (!authState.user || isGuest()) return false;
+  return state.devices.some(d => d.deviceId === config.ONENET_DEVICE);
+}
+
+/** 按账号刷新设备绑定：游客/未登录清空；已登录取自己的绑定列表 */
+async function syncDevicesForUser() {
+  if (!authState.user || isGuest()) {
+    state.devices = [];
+    state.deviceData = zeroDeviceData();
+    return;
+  }
+  let bound = [];
+  try {
+    bound = await getBoundDevices();
+  } catch (e) {
+    console.log('[Store] 拉取绑定设备失败');
+  }
+  state.devices = bound.map((d, i) => ({
+    id: i + 1,
+    name: d.name || d.device_id,
+    deviceId: d.device_id,
+    productId: d.product_id || '',
+    battery: state.deviceData.battery,
+    online: false,
+  }));
+  if (canSeeDeviceData()) {
+    fetchLatestData();
+  } else {
+    state.deviceData = zeroDeviceData();
+  }
+}
+
+watch(() => authState.user && authState.user.id, () => {
+  syncDevicesForUser();
+});
 
 // ============ WebSocket 连接 ============
 let wsConnecting = false;
@@ -193,10 +238,16 @@ function stopMockData() {
 
 // ============ 数据更新 ============
 function updateDeviceData(data) {
+  // 未绑定设备的账号（含游客）不展示其他用户的设备数据
+  if (!canSeeDeviceData()) return;
+
   const online = data.online ?? state.deviceData.online;
   const next = {
     heartRate: online ? (data.heartRate ?? state.deviceData.heartRate) : 0,
     bloodOxygen: online ? (data.bloodOxygen ?? state.deviceData.bloodOxygen) : 0,
+    accX: online ? (data.accX ?? state.deviceData.accX) : 0,
+    accY: online ? (data.accY ?? state.deviceData.accY) : 0,
+    accZ: online ? (data.accZ ?? state.deviceData.accZ) : 0,
     status: data.status ?? state.deviceData.status,
     battery: data.battery ?? state.deviceData.battery,
     deviceName: data.deviceName ?? state.deviceData.deviceName,
@@ -214,9 +265,10 @@ function updateDeviceData(data) {
 
   state.deviceData = next;
 
-  if (state.devices.length > 0) {
-    state.devices[0] = {
-      ...state.devices[0],
+  const boundIndex = state.devices.findIndex(d => d.deviceId === config.ONENET_DEVICE);
+  if (boundIndex >= 0) {
+    state.devices[boundIndex] = {
+      ...state.devices[boundIndex],
       name: state.deviceData.deviceName,
       battery: state.deviceData.battery,
       online: state.deviceData.online,
@@ -242,6 +294,11 @@ async function fetchLatestData() {
 }
 
 async function fetchHistory() {
+  // 历史数据同样按绑定隔离：未绑定设备的账号不看全局历史
+  if (!canSeeDeviceData()) {
+    state.history = [];
+    return;
+  }
   try {
     const data = await api.getHistory();
     if (Array.isArray(data) && data.length > 0) {
@@ -253,11 +310,8 @@ async function fetchHistory() {
 }
 
 async function fetchDevices() {
-  try {
-    state.devices = await api.getDevices();
-  } catch (e) {
-    console.log('[Store] 使用默认设备列表');
-  }
+  // 设备列表改为按账号绑定关系获取，不再使用全局设备列表
+  await syncDevicesForUser();
 }
 
 async function fetchUser() {

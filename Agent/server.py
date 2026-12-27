@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 import admin as admin_mod
 import config
 import asr_engine
+import device_binding as device_binding_mod
 import user_auth as user_auth_mod
 from deepagent import DeepAgent
 from mcp_client import MCPClient
@@ -46,6 +47,7 @@ memory = MemoryManager()
 moderation = Moderation()
 admin_store = admin_mod.AdminStore()
 user_store = user_auth_mod.UserAuthStore()
+binding_store = device_binding_mod.DeviceBindingStore()
 agent = DeepAgent(kb, registry, mcp, memory, moderation, max_steps=config.DEEPAGENT_MAX_STEPS)
 
 
@@ -89,6 +91,22 @@ class UserRegisterRequest(BaseModel):
 class UserLoginRequest(BaseModel):
     username: str
     password: str
+
+
+class CreateAppUserRequest(BaseModel):
+    username: str
+    password: str
+    nickname: str = ""
+
+
+class BindDeviceRequest(BaseModel):
+    device_id: str
+    name: str = ""
+    product_id: str = ""
+
+
+class UnbindDeviceRequest(BaseModel):
+    device_id: str
 
 
 class WordsRequest(BaseModel):
@@ -364,6 +382,13 @@ def user_login(req: UserLoginRequest):
     return {"code": 0, "token": token, "user": user}
 
 
+@app.post("/api/auth/guest")
+def user_guest_login():
+    """游客一键进入：发放内存态游客会话，不写入用户库。"""
+    token, user = user_store.guest_login()
+    return {"code": 0, "token": token, "user": user}
+
+
 @app.get("/api/auth/me")
 def user_me(user: dict = Depends(require_user)):
     return {"code": 0, "user": user}
@@ -372,6 +397,35 @@ def user_me(user: dict = Depends(require_user)):
 @app.post("/api/auth/logout")
 def user_logout(authorization: str = Header(default="")):
     user_store.logout(_bearer_token(authorization))
+    return {"code": 0}
+
+
+# ------------------------------------------------------------------ user device binding
+@app.get("/api/user/devices")
+def user_devices(user: dict = Depends(require_user)):
+    """当前账号绑定的设备列表。游客没有绑定，返回空。"""
+    if user.get("is_guest"):
+        return {"code": 0, "devices": []}
+    return {"code": 0, "devices": binding_store.list_devices(user["id"])}
+
+
+@app.post("/api/user/devices/bind")
+def user_bind_device(req: BindDeviceRequest, user: dict = Depends(require_user)):
+    if user.get("is_guest"):
+        raise HTTPException(status_code=403, detail="游客模式不能绑定设备，请先注册账号")
+    try:
+        device = binding_store.bind(user["id"], req.device_id, req.name, req.product_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "device": device}
+
+
+@app.post("/api/user/devices/unbind")
+def user_unbind_device(req: UnbindDeviceRequest, user: dict = Depends(require_user)):
+    if user.get("is_guest"):
+        raise HTTPException(status_code=403, detail="游客模式不能解绑设备")
+    if not binding_store.unbind(user["id"], req.device_id):
+        raise HTTPException(status_code=404, detail="未绑定该设备")
     return {"code": 0}
 
 
@@ -440,6 +494,31 @@ def admin_delete_user(username: str, _: str = Depends(require_perm("user:manage"
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "deleted": ok}
+
+
+# ------------------------------------------------------------------ admin: app user management
+@app.get("/api/admin/app-users")
+def admin_app_users(_: str = Depends(require_perm("user:manage"))):
+    return {"code": 0, "users": user_store.list_users()}
+
+
+@app.post("/api/admin/app-users")
+def admin_create_app_user(req: CreateAppUserRequest, _: str = Depends(require_perm("user:manage"))):
+    try:
+        user = user_store.create_user(req.username, req.password, req.nickname)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "user": user}
+
+
+@app.delete("/api/admin/app-users/{user_id}")
+def admin_delete_app_user(user_id: str, _: str = Depends(require_perm("user:manage"))):
+    if not user_store.delete_user(user_id):
+        raise HTTPException(status_code=404, detail="用户不存在")
+    # 连带清理该用户的设备绑定
+    for d in binding_store.list_devices(user_id):
+        binding_store.unbind(user_id, d["device_id"])
+    return {"code": 0}
 
 
 # ------------------------------------------------------------------ admin: user profile analysis

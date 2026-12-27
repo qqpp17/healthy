@@ -30,6 +30,8 @@ class UserAuthStore:
         self._lock = threading.RLock()
         self._tokens: dict[str, dict] = {}
         self.accounts: dict[str, dict] = {}
+        # 游客账号只存在内存中，不写入 users.json，服务重启后游客会话自然失效。
+        self._guests: dict[str, dict] = {}
         self._load()
 
     def _load(self) -> None:
@@ -71,13 +73,15 @@ class UserAuthStore:
 
     @staticmethod
     def _public(account: dict) -> dict:
+        is_guest = bool(account.get("is_guest"))
         return {
             "id": account["id"],
             "username": account["username"],
             "nickname": account.get("nickname") or account["username"],
             "gender": account.get("gender") or "未设置",
             "guardians": 1,
-            "role": "user",
+            "role": "guest" if is_guest else "user",
+            "is_guest": is_guest,
             "created_at": account.get("created_at", ""),
         }
 
@@ -90,7 +94,7 @@ class UserAuthStore:
         self._tokens[token] = {"account": key, "exp": now + TOKEN_TTL_SECONDS}
         return token
 
-    def register(self, username: str, password: str, nickname: str = "") -> tuple[str, dict]:
+    def _create_account(self, username: str, password: str, nickname: str = "") -> tuple[str, dict]:
         username = self._username(username)
         password = self._password(password)
         key = username.casefold()
@@ -113,8 +117,54 @@ class UserAuthStore:
             }
             self.accounts[key] = account
             self._persist()
+            return key, account
+
+    def register(self, username: str, password: str, nickname: str = "") -> tuple[str, dict]:
+        with self._lock:
+            key, account = self._create_account(username, password, nickname)
             token = self._issue_token(key)
             return token, self._public(account)
+
+    def guest_login(self) -> tuple[str, dict]:
+        with self._lock:
+            guest_id = "guest_" + secrets.token_hex(6)
+            account = {
+                "id": guest_id,
+                "username": guest_id,
+                "nickname": "游客",
+                "is_guest": True,
+                "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            self._guests[guest_id] = account
+            token = self._issue_token(guest_id)
+            return token, self._public(account)
+
+    def list_users(self) -> list[dict]:
+        with self._lock:
+            users = [self._public(a) for a in self.accounts.values()]
+        return sorted(users, key=lambda u: u.get("created_at", ""), reverse=True)
+
+    def create_user(self, username: str, password: str, nickname: str = "") -> dict:
+        with self._lock:
+            _, account = self._create_account(username, password, nickname)
+            return self._public(account)
+
+    def delete_user(self, user_id: str) -> bool:
+        user_id = (user_id or "").strip()
+        with self._lock:
+            key = next(
+                (k for k, a in self.accounts.items()
+                 if a["id"] == user_id or k == user_id.casefold()),
+                None,
+            )
+            if not key:
+                return False
+            self.accounts.pop(key)
+            self._persist()
+            for token, record in list(self._tokens.items()):
+                if record["account"] == key:
+                    self._tokens.pop(token, None)
+            return True
 
     def login(self, username: str, password: str) -> tuple[str, dict]:
         key = (username or "").strip().casefold()
@@ -136,7 +186,7 @@ class UserAuthStore:
             if record["exp"] <= time.time():
                 self._tokens.pop(token, None)
                 return None
-            account = self.accounts.get(record["account"])
+            account = self.accounts.get(record["account"]) or self._guests.get(record["account"])
             return self._public(account) if account else None
 
     def logout(self, token: str) -> None:
