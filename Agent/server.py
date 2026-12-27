@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 import admin as admin_mod
 import config
 import asr_engine
+import user_auth as user_auth_mod
 from deepagent import DeepAgent
 from mcp_client import MCPClient
 from memory import MemoryManager
@@ -44,6 +45,7 @@ registry = build_registry(kb, mcp)
 memory = MemoryManager()
 moderation = Moderation()
 admin_store = admin_mod.AdminStore()
+user_store = user_auth_mod.UserAuthStore()
 agent = DeepAgent(kb, registry, mcp, memory, moderation, max_steps=config.DEEPAGENT_MAX_STEPS)
 
 
@@ -74,6 +76,17 @@ class ChatRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class UserRegisterRequest(BaseModel):
+    username: str
+    password: str
+    nickname: str = ""
+
+
+class UserLoginRequest(BaseModel):
     username: str
     password: str
 
@@ -142,6 +155,18 @@ def require_admin(authorization: str = Header(default="")) -> str:
     user = admin_store.check_token(token)
     if not user:
         raise HTTPException(status_code=401, detail="管理员未登录或令牌失效")
+    return user
+
+
+def _bearer_token(authorization: str) -> str:
+    value = (authorization or "").strip()
+    return value[7:].strip() if value.lower().startswith("bearer ") else value
+
+
+def require_user(authorization: str = Header(default="")) -> dict:
+    user = user_store.check_token(_bearer_token(authorization))
+    if not user:
+        raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
     return user
 
 
@@ -318,6 +343,36 @@ def get_memory(user_id: str, session_id: str = "default", q: str = ""):
     return {"code": 0, "user_id": user_id, "session_id": session_id,
             "short_term": memory.short_turns(session_id), "profile": memory.profile(user_id).data,
             "long_term": memory.recall(user_id, q or user_id, top_k=6)}
+
+
+# ------------------------------------------------------------------ ordinary user auth
+@app.post("/api/auth/register")
+def user_register(req: UserRegisterRequest):
+    try:
+        token, user = user_store.register(req.username, req.password, req.nickname)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "token": token, "user": user}
+
+
+@app.post("/api/auth/login")
+def user_login(req: UserLoginRequest):
+    try:
+        token, user = user_store.login(req.username, req.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    return {"code": 0, "token": token, "user": user}
+
+
+@app.get("/api/auth/me")
+def user_me(user: dict = Depends(require_user)):
+    return {"code": 0, "user": user}
+
+
+@app.post("/api/auth/logout")
+def user_logout(authorization: str = Header(default="")):
+    user_store.logout(_bearer_token(authorization))
+    return {"code": 0}
 
 
 # ------------------------------------------------------------------ admin auth

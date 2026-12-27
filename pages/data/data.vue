@@ -8,9 +8,9 @@ const week = ['周一', '周二', '周三', '周四', '周五', '周六', '周�
 
 const activeIndex = ref(3);
 
-const heartRate = ref(72);
-const bloodOxygen = ref(98);
-const status = ref('正常');
+const heartRate = ref(0);
+const bloodOxygen = ref(0);
+const status = ref('等待数据');
 const battery = ref(100);
 
 const history = ref([]);

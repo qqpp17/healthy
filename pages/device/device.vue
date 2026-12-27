@@ -10,10 +10,10 @@ function onClickItem(e) {
 }
 
 // 设备数据（从 store 同步）
-const devices = ref(store.state.devices.map(d => ({ ...d, heartRate: '--', bloodOxygen: '--' })));
+const devices = ref(store.state.devices.map(d => ({ ...d, heartRate: 0, bloodOxygen: 0 })));
 
 // 默认设备数据，用于空值保护
-const defaultDevice = { name: '未知设备', online: false, heartRate: '--', bloodOxygen: '--', battery: 0 };
+const defaultDevice = { name: '未知设备', online: false, heartRate: 0, bloodOxygen: 0, battery: 0 };
 
 // 安全获取设备数据
 function getDevice(index) {

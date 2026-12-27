@@ -9,8 +9,8 @@ const currentType = ref('heartRate'); // heartRate | bloodOxygen
 const timeRange = ref('day'); // day | week | month
 
 // 实时数据
-const currentValue = ref(72);
-const avgValue = ref(72);
+const currentValue = ref(0);
+const avgValue = ref(0);
 const unit = ref('BPM');
 const history = ref([]);
 

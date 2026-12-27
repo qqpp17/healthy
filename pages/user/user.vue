@@ -4,10 +4,12 @@ import { useStore } from '@/utils/store.js';
 import gender from "/common/icon/gender.png";
 import shield from "/common/icon/shield.png";
 import users from "/common/icon/users.png";
+import { logout } from '@/utils/auth.js';
 
 const store = useStore();
 
 const nickname = ref('用户');
+const username = ref('');
 const userGender = ref('未设置');
 const guardians = ref(1);
 const deviceCount = ref(1);
@@ -16,6 +18,7 @@ const deviceList = ref([]);
 function syncFromStore() {
   const user = store.state.user;
   nickname.value = user.nickname;
+  username.value = user.username || '';
   userGender.value = user.gender;
   guardians.value = user.guardians;
   deviceCount.value = store.state.devices.length;
@@ -33,6 +36,20 @@ watch(() => store.state.devices, () => {
 onMounted(() => {
   syncFromStore();
 });
+
+function confirmLogout() {
+  uni.showModal({
+    title: '退出登录',
+    content: '退出后需要重新登录才能查看健康数据。',
+    confirmText: '退出',
+    confirmColor: '#c63f38',
+    success: async (res) => {
+      if (!res.confirm) return;
+      await logout();
+      uni.reLaunch({ url: '/pages/login/login' });
+    },
+  });
+}
 </script>
 
 <template>
@@ -48,6 +65,7 @@ onMounted(() => {
         </view>
       </view>
       <text class="user-name">{{ nickname }}</text>
+      <text class="user-account">账号：{{ username }}</text>
     </view>
 
     <!-- 用户属性列表 -->
@@ -105,6 +123,9 @@ onMounted(() => {
       <button class="del-device btn" hover-class="del-device-active">
         删除设备
       </button>
+      <button class="logout-btn btn" hover-class="logout-btn-active" @click="confirmLogout">
+        退出登录
+      </button>
     </view>
 
     <xiaohua-agent />
@@ -157,6 +178,12 @@ onMounted(() => {
     margin-top: 40rpx;
     font-size: 48rpx;
     font-weight: bold;
+  }
+
+  .user-account {
+    margin-top: 12rpx;
+    font-size: 26rpx;
+    color: #7b8f8f;
   }
 }
 
@@ -283,6 +310,15 @@ onMounted(() => {
 
   .del-device-active {
     background-color: darken(#DD5959, 10%);
+    color: #eee;
+  }
+
+  .logout-btn {
+    background-color: #586d73;
+  }
+
+  .logout-btn-active {
+    background-color: darken(#586d73, 8%);
     color: #eee;
   }
 }

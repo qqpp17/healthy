@@ -10,6 +10,13 @@ const { parseWeartData } = require('./weart-parser');
 
 const API_HOST = 'iot-api.heclouds.com';
 
+function createOneNetError(message, code, retryable = true) {
+  const error = new Error(message);
+  error.code = code;
+  error.retryable = retryable;
+  return error;
+}
+
 function httpsRequest(options, body) {
   return new Promise((resolve, reject) => {
     const req = https.request(options, (res) => {
@@ -86,10 +93,21 @@ async function queryDeviceProperty(onenet) {
   });
 
   if (status !== 200) {
-    throw new Error(`OneNET HTTP ${status}: ${data?.msg || JSON.stringify(data)}`);
+    const retryable = status === 408 || status === 429 || status >= 500;
+    throw createOneNetError(
+      `OneNET HTTP ${status}: ${data?.msg || JSON.stringify(data)}`,
+      data?.code ?? `HTTP_${status}`,
+      retryable,
+    );
   }
   if (data.code && data.code !== 0 && data.success !== true) {
-    throw new Error(`OneNET API 错误 [${data.code}]: ${data.msg || data.code}`);
+    const numericCode = Number(data.code);
+    const code = Number.isNaN(numericCode) ? data.code : numericCode;
+    throw createOneNetError(
+      `OneNET API 错误 [${data.code}]: ${data.msg || data.code}`,
+      code,
+      code !== 10403,
+    );
   }
 
   return data;
@@ -136,6 +154,7 @@ function startPolling(onenet, onData, onError) {
   console.log(`[OneNET] 开始轮询设备 ${onenet.deviceName}，间隔 ${interval}ms`);
 
   let polling = false;
+  let timer = null;
 
   async function poll() {
     if (polling) return;
@@ -149,13 +168,18 @@ function startPolling(onenet, onData, onError) {
       }
     } catch (err) {
       onError?.(err);
+      if (err?.retryable === false && timer) {
+        clearInterval(timer);
+        timer = null;
+      }
     } finally {
       polling = false;
     }
   }
 
   poll();
-  return setInterval(poll, interval);
+  timer = setInterval(poll, interval);
+  return timer;
 }
 
 module.exports = {

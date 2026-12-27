@@ -17,6 +17,7 @@ Thumbs.db
 # Environment
 .env
 *.local
+server/config.js
 ai-server/data/
 ai-server/.venv/
 

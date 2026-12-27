@@ -2,9 +2,17 @@
  * 全局数据状态管理
  * 对接 server/config.js → OneNET/weart 硬件数据
  */
-import { reactive, readonly } from 'vue';
+import { reactive, readonly, watch } from 'vue';
 import config from './config.js';
 import api from './api.js';
+import { authState } from './auth.js';
+
+const GUEST_USER = {
+  nickname: '用户',
+  gender: '未设置',
+  guardians: 1,
+  devices: 1,
+};
 
 // ============ 响应式状态 ============
 const state = reactive({
@@ -24,17 +32,27 @@ const state = reactive({
     { id: 1, name: config.DEVICE_NAME, battery: 100, online: false },
   ],
 
-  user: {
-    nickname: '用户',
-    gender: '未设置',
-    guardians: 1,
-    devices: 1,
-  },
+  user: { ...GUEST_USER },
 
   connected: false,
 
   currentDateIndex: 3,
 });
+
+function syncAuthUser() {
+  const user = authState.user;
+  state.user = user ? {
+    ...GUEST_USER,
+    id: user.id,
+    username: user.username,
+    nickname: user.nickname || user.username,
+    gender: user.gender || '未设置',
+    guardians: user.guardians ?? 1,
+    devices: state.devices.length,
+  } : { ...GUEST_USER };
+}
+
+watch(() => authState.user, syncAuthUser, { deep: true, immediate: true });
 
 // ============ WebSocket 连接 ============
 let wsConnecting = false;
@@ -175,13 +193,14 @@ function stopMockData() {
 
 // ============ 数据更新 ============
 function updateDeviceData(data) {
+  const online = data.online ?? state.deviceData.online;
   const next = {
-    heartRate: data.heartRate ?? state.deviceData.heartRate,
-    bloodOxygen: data.bloodOxygen ?? state.deviceData.bloodOxygen,
+    heartRate: online ? (data.heartRate ?? state.deviceData.heartRate) : 0,
+    bloodOxygen: online ? (data.bloodOxygen ?? state.deviceData.bloodOxygen) : 0,
     status: data.status ?? state.deviceData.status,
     battery: data.battery ?? state.deviceData.battery,
     deviceName: data.deviceName ?? state.deviceData.deviceName,
-    online: data.online ?? state.deviceData.online,
+    online,
     timestamp: data.timestamp ?? Date.now(),
   };
 
@@ -242,6 +261,10 @@ async function fetchDevices() {
 }
 
 async function fetchUser() {
+  if (authState.user) {
+    syncAuthUser();
+    return;
+  }
   try {
     state.user = await api.getUser();
   } catch (e) {

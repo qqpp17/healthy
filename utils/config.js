@@ -38,8 +38,8 @@ const AGENT_NAME = '小花';
 
 const REFRESH_INTERVAL = 5000;
 
-// 前端模拟数据开关。开启时 store.js 自己生成心率血氧，不连 WebSocket。
-const USE_MOCK = true;
+// 前端模拟数据开关。关闭后由后端提供真实数据；设备未上报时显示默认值 0。
+const USE_MOCK = false;
 
 // OneNET 设备信息（与 server/config.js onenet 一致）
 const DEVICE_NAME = 'Heart Test';

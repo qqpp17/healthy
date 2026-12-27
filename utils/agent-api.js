@@ -29,6 +29,13 @@ function getUserId() {
   return id;
 }
 
+/** 登录账号绑定长期画像；退出后清空，让匿名会话使用新的临时用户 ID。 */
+export function setUserId(id) {
+  const value = String(id || '').trim();
+  if (value) uni.setStorageSync(USER_KEY, value);
+  else uni.removeStorageSync(USER_KEY);
+}
+
 function buildDeviceContext(deviceData) {
   if (!deviceData) return null;
   return {
@@ -519,4 +526,5 @@ export default {
   knowledge,
   getSessionId,
   getUserId,
+  setUserId,
 };

@@ -6,21 +6,6 @@ import userAvatarSrc from '@/common/icon/users.png';
 
 const store = useStore();
 
-// 气泡排列：split = AI 左 / 用户右（默认），same = 同侧（靠左）
-const BUBBLE_LAYOUT_KEY = 'xiaohua_bubble_layout';
-const bubbleLayout = ref('split');
-try {
-  const savedLayout = uni.getStorageSync(BUBBLE_LAYOUT_KEY);
-  if (savedLayout === 'same' || savedLayout === 'split') bubbleLayout.value = savedLayout;
-} catch (e) { /* ignore */ }
-watch(bubbleLayout, (v) => {
-  try { uni.setStorageSync(BUBBLE_LAYOUT_KEY, v); } catch (e) { /* ignore */ }
-});
-function toggleBubbleLayout() {
-  bubbleLayout.value = bubbleLayout.value === 'split' ? 'same' : 'split';
-}
-
-
 // 输入栏里的方言特征字。命中后同一条输入自动走方言识别链路，不需要切换界面。
 const DIALECT_RE = /(唔|咗|啲|嘅|瞓|翳|脑壳|耙软|困未去|勿适意|冇得|头好赤|周身骨痛|心突突|脑瓜子|浑身没劲儿|吃不得|睡不戳|食无滋味|头壳疼|夜里向|饭吃勿落|睡目|食茶|脑壳晕|涯头昏|涯睡目)/;
 
@@ -948,10 +933,6 @@ onUnmounted(() => {
           :class="{ ok: ttsEnabled }"
           @click="setTtsEnabled(!ttsEnabled)"
         >语音{{ ttsEnabled ? '开' : '关' }}</text>
-        <text
-          class="status-item layout-toggle"
-          @click="toggleBubbleLayout"
-        >排列{{ bubbleLayout === 'split' ? '左右' : '同侧' }}</text>
       </view>
 
       <scroll-view class="msg-list" scroll-y :scroll-top="scrollTop">
@@ -959,7 +940,7 @@ onUnmounted(() => {
           v-for="(msg, idx) in messages"
           :key="idx"
           class="msg-row"
-          :class="[msg.role, { 'layout-same': bubbleLayout === 'same' }]"
+          :class="msg.role"
         >
           <view v-if="msg.role === 'assistant'" class="avatar avatar-ai"><view class="dg-ic ic-avatar"></view></view>
           <view class="bubble" :class="{ typing: msg.pending && !msg.steps.length }">
@@ -2544,7 +2525,7 @@ $mono: "Martian Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
 }
 
 
-/* ---- 头像 + 气泡排列设置 ---- */
+/* ---- 头像 + 气泡固定排列：AI 靠左，用户靠右 ---- */
 .msg-row { align-items: flex-end; }
 
 .avatar {
@@ -2589,15 +2570,5 @@ $mono: "Martian Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
 .msg-row.user .bubble { max-width: 82%; }
 .msg-row.assistant .bubble { max-width: 82%; }
 .panel .bubble { max-width: 80%; }
-
-/* 同侧模式：用户消息也靠左 */
-.msg-row.layout-same.user { justify-content: flex-start; }
-
-/* 排列开关 */
-.layout-toggle {
-  cursor: pointer;
-  border: 1px solid var(--dg-line);
-  color: var(--dg-fg-2);
-}
 
 </style>

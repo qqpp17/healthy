@@ -21,9 +21,42 @@ let latestData = {
   timestamp: Date.now(),
 };
 
+// 区分初始占位数据与真实设备快照，避免客户端刚连上就收到 0 心率/0 血氧。
+let hasDeviceData = false;
+
 const historyData = [];
 let onenetPollTimer = null;
 let mqttClient = null;
+let offlineResetTimer = null;
+let onenetErrorState = { message: '', lastLoggedAt: 0, suppressed: 0 };
+
+function resetOneNetErrorState() {
+  onenetErrorState = { message: '', lastLoggedAt: 0, suppressed: 0 };
+}
+
+function handleOneNetError(err) {
+  const message = err?.message || String(err);
+
+  if (String(err?.code) === '10403') {
+    console.error(
+      '[OneNET] 设备配置不匹配（10403: device not belong the product），已暂停云端轮询。' +
+        ' 请核对 productId、deviceName 和 authorization；服务继续运行，未收到设备数据时显示 0。',
+    );
+    return;
+  }
+
+  const now = Date.now();
+  if (message === onenetErrorState.message && now - onenetErrorState.lastLoggedAt < 60000) {
+    onenetErrorState.suppressed += 1;
+    return;
+  }
+
+  const suppressedText = onenetErrorState.suppressed
+    ? `（此前已抑制 ${onenetErrorState.suppressed} 次同类错误）`
+    : '';
+  console.error(`[OneNET] 轮询失败: ${message}${suppressedText}`);
+  onenetErrorState = { message, lastLoggedAt: now, suppressed: 0 };
+}
 
 function connectOneNET() {
   if (config.useMockData) return;
@@ -31,11 +64,10 @@ function connectOneNET() {
   onenetPollTimer = startPolling(
     config.onenet,
     (data) => {
+      resetOneNetErrorState();
       updateData(data);
     },
-    (err) => {
-      console.error('[OneNET] 轮询失败:', err.message);
-    },
+    handleOneNetError,
   );
 }
 
@@ -101,8 +133,8 @@ function updateData(data) {
   }
 
   const next = {
-    heartRate: data.heartRate ?? latestData.heartRate,
-    bloodOxygen: data.bloodOxygen ?? latestData.bloodOxygen,
+    heartRate: online ? (data.heartRate ?? latestData.heartRate) : 0,
+    bloodOxygen: online ? (data.bloodOxygen ?? latestData.bloodOxygen) : 0,
     status: online ? (data.status ?? latestData.status) : '设备离线',
     battery: data.battery ?? latestData.battery,
     deviceName: data.deviceName ?? latestData.deviceName,
@@ -120,11 +152,42 @@ function updateData(data) {
   if (unchanged) return;
 
   latestData = next;
+  hasDeviceData = true;
+  scheduleOfflineReset(reportTime, online);
   historyData.push({ ...latestData });
   if (historyData.length > 50) historyData.shift();
 
   console.log(`[Data] ${online ? '设备在线，数据已更新' : '设备离线'}:`, latestData);
   broadcastData(latestData);
+}
+
+function scheduleOfflineReset(reportTime, online) {
+  if (offlineResetTimer) {
+    clearTimeout(offlineResetTimer);
+    offlineResetTimer = null;
+  }
+  if (!online) return;
+
+  const threshold = config.onenet.offlineThresholdMs ?? 30000;
+  const remaining = Math.max(0, reportTime + threshold - Date.now());
+  offlineResetTimer = setTimeout(() => {
+    offlineResetTimer = null;
+    if (!latestData.online || latestData.timestamp !== reportTime) return;
+
+    latestData = {
+      ...latestData,
+      heartRate: 0,
+      bloodOxygen: 0,
+      status: '设备离线',
+      online: false,
+    };
+    historyData.push({ ...latestData });
+    if (historyData.length > 50) historyData.shift();
+
+    console.log('[Data] 设备超时未上报，读数已归零:', latestData);
+    broadcastData(latestData);
+  }, remaining);
+  offlineResetTimer.unref?.();
 }
 
 function startMockData() {
@@ -267,7 +330,9 @@ const clients = new Set();
 wss.on('connection', (ws) => {
   console.log('[WS] 新客户端连接，当前连接数:', clients.size + 1);
   clients.add(ws);
-  ws.send(JSON.stringify({ type: 'data', payload: latestData }));
+  if (hasDeviceData) {
+    ws.send(JSON.stringify({ type: 'data', payload: latestData }));
+  }
 
   ws.on('close', () => {
     clients.delete(ws);
@@ -320,6 +385,7 @@ server.listen(config.port, '0.0.0.0', () => {
 
 process.on('SIGINT', () => {
   if (onenetPollTimer) clearInterval(onenetPollTimer);
+  if (offlineResetTimer) clearTimeout(offlineResetTimer);
   if (mqttClient) mqttClient.end();
   process.exit(0);
 });

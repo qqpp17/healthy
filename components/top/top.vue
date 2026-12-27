@@ -5,11 +5,15 @@ defineProps({
 		default: false
 	}
 });
+
+function openUserCenter() {
+	uni.navigateTo({ url: '/pages/user/user' });
+}
 </script>
 
 <template>
 	<view class="top">
-		<view class="user-image-wrapper">
+		<view class="user-image-wrapper" @click="openUserCenter">
 			<image class="user-image" src="@/common/icon/user.png"></image>
 		</view>
 		<view class="date" v-if="showDate">

@@ -1,11 +1,20 @@
 <script>
 import { useStore } from './utils/store.js';
+import { hasSession, restoreSession } from './utils/auth.js';
 
 export default {
   onLaunch: function() {
     console.log('App Launch - 福禄寿健康监测 (OneNET/weart)');
     const store = useStore();
     store.initApp();
+    const toLogin = () => uni.reLaunch({ url: '/pages/login/login' });
+    if (!hasSession()) {
+      setTimeout(toLogin, 0);
+      return;
+    }
+    restoreSession().then((valid) => {
+      if (!valid) toLogin();
+    });
   },
   onShow: function() {
     console.log('App Show');
