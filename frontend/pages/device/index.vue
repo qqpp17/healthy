@@ -1,12 +1,18 @@
 <script setup>
-import { ref, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
 import { useStore } from '@/utils/store.js';
+import config from '@/utils/config.js';
 import { isGuest, logout } from '@/utils/auth.js';
-import { unbindDevice } from '@/utils/device-api.js';
+import { unbindDevice, parseDeviceFile, importDeviceFile } from '@/utils/device-api.js';
+import { pickTextFile, isCancelError } from '@/utils/txt-file.js';
 
 const store = useStore();
 const current = ref(0);
 const guest = ref(isGuest());
+
+// 导入设备信息面板
+const importOpen = ref(false);
+const pasteText = ref('');
 
 function onClickItem(e) {
   current.value = e.currentIndex;
@@ -15,33 +21,36 @@ function onClickItem(e) {
 // 设备数据（从 store 同步）
 const devices = ref(store.state.devices.map(d => ({ ...d, heartRate: 0, bloodOxygen: 0 })));
 
-// 默认设备数据，用于空值保护
-const defaultDevice = { name: '未知设备', online: false, heartRate: 0, bloodOxygen: 0, battery: 0 };
+/**
+ * 页签按实际绑定设备动态生成：
+ * - 只有一台设备时不显示页签，直接展示该设备
+ * - 多台设备时按设备展示名逐个生成页签
+ */
+const showTabs = computed(() => devices.value.length > 1);
 
-// 安全获取设备数据
-function getDevice(index) {
-  return devices.value[index] || defaultDevice;
+/**
+ * 设备展示名：优先用绑定记录里的名字；
+ * 绑定名就是设备 ID（导入时用设备 ID 兜底）时退回默认设备名「Heart Test」。
+ */
+function displayName(device, index) {
+  const name = (device.name || '').trim();
+  if (name && name !== device.deviceId) return name;
+  const fallback = config.DEVICE_NAME || '设备';
+  return devices.value.length > 1 ? `${fallback} ${index + 1}` : fallback;
 }
 
+/** 页签标题（与设备标题一致） */
+const tabValues = computed(() => devices.value.map((d, i) => displayName(d, i)));
+
 function syncFromStore() {
-  const data = store.state.deviceData;
+  // 每台设备用自己的上报数据（store 里按 deviceId 归属）
   const storeDevices = store.state.devices;
-  // 同步设备列表
-  devices.value = storeDevices.map(sd => {
-    const existing = devices.value.find(d => d.id === sd.id) || {};
-    return { ...existing, ...sd };
-  });
-  // 第一个设备同步实时数据
-  if (devices.value.length > 0) {
-    devices.value[0] = {
-      ...devices.value[0],
-      battery: data.battery,
-      online: data.online,
-      heartRate: data.heartRate,
-      bloodOxygen: data.bloodOxygen,
-      name: data.deviceName,
-    };
-  }
+  devices.value = storeDevices.map(sd => ({
+    ...sd,
+    heartRate: sd.heartRate ?? 0,
+    bloodOxygen: sd.bloodOxygen ?? 0,
+    battery: sd.battery ?? 0,
+  }));
 }
 
 // 响应式监听 store 变化
@@ -52,6 +61,11 @@ watch(() => store.state.deviceData, () => {
 watch(() => store.state.devices, () => {
   syncFromStore();
 }, { deep: true });
+
+// 设备被导入/删除后修正页签下标，避免越界
+watch(() => devices.value.length, (len) => {
+  if (current.value >= len) current.value = Math.max(0, len - 1);
+});
 
 onMounted(() => {
   syncFromStore();
@@ -95,36 +109,155 @@ function removeDevice(index) {
     },
   });
 }
+
+/* ------------------------------------------------------------------ 导入设备信息 */
+function openImport() {
+  if (guest.value) {
+    uni.showModal({
+      title: '需要登录',
+      content: '游客模式不能绑定设备，请先登录或注册正式账号。',
+      confirmText: '去登录',
+      success: (res) => {
+        if (res.confirm) goLogin();
+      },
+    });
+    return;
+  }
+  importOpen.value = true;
+}
+
+/**
+ * 选择设备 txt → 识别 → 确认 → 绑定并开始上报。
+ * pickTextFile() 必须在点击手势里同步调用（H5 下浏览器要求用户激活才弹文件框），
+ * 所以这里不能先 await 其它异步操作，也不再走动作面板转发。
+ */
+async function importDeviceFromTxt() {
+  let file;
+  try {
+    file = await pickTextFile();
+  } catch (e) {
+    if (isCancelError(e)) return;
+    uni.showToast({ title: e.message || '选择文件失败', icon: 'none' });
+    return;
+  }
+
+  uni.showLoading({ title: '识别中…', mask: true });
+  let profile;
+  try {
+    profile = await parseDeviceFile(file.content, file.name);
+  } catch (e) {
+    uni.hideLoading();
+    uni.showToast({ title: e.message || '识别失败', icon: 'none' });
+    return;
+  }
+  uni.hideLoading();
+
+  confirmImport(file, profile);
+}
+
+function confirmImport(file, profile) {
+  const lines = [
+    `文件：${file.name}`,
+    `产品 ID：${profile.product_id || '未识别'}`,
+    `设备 ID：${profile.device_id || '未识别'}`,
+    `Token：${profile.has_authorization ? '已识别' : '未识别（无法上报数据）'}`,
+  ];
+  const warning = (profile.warnings || [])[0];
+  if (warning) lines.push(warning);
+
+  uni.showModal({
+    title: '识别到设备',
+    content: lines.join('\n'),
+    confirmText: '确认导入',
+    success: async (res) => {
+      if (!res.confirm) return;
+      uni.showLoading({ title: '导入中…', mask: true });
+      try {
+        const result = await importDeviceFile(file.content, file.name);
+        uni.hideLoading();
+        importOpen.value = false;
+        await store.fetchDevices();
+        uni.showToast({
+          title: result.registered ? '导入成功' : '已绑定，等待上报',
+          icon: 'none',
+        });
+      } catch (e) {
+        uni.hideLoading();
+        uni.showToast({ title: e.message || '导入失败', icon: 'none' });
+      }
+    },
+  });
+}
+
+/**
+ * 粘贴设备信息文本导入：文件选择框不可用时（内嵌浏览器 / 小程序拿不到文件）
+ * 也能完成导入，识别与绑定逻辑与选文件完全一致。
+ */
+async function importDeviceFromPasted() {
+  const content = (pasteText.value || '').trim();
+  if (!content) {
+    uni.showToast({ title: '请先粘贴设备信息文本', icon: 'none' });
+    return;
+  }
+
+  uni.showLoading({ title: '识别中…', mask: true });
+  let profile;
+  try {
+    profile = await parseDeviceFile(content, '粘贴的设备信息');
+  } catch (e) {
+    uni.hideLoading();
+    uni.showToast({ title: e.message || '识别失败', icon: 'none' });
+    return;
+  }
+  uni.hideLoading();
+
+  confirmImport({ name: '粘贴的设备信息', content }, profile);
+}
 </script>
 
 <template>
   <view class="device-page">
-    <top />
+    <top>
+      <!-- 右上角：导入设备信息入口 -->
+      <template #right>
+        <view class="top-action" @click="openImport">
+          <text class="ta-ic">＋</text>
+        </view>
+      </template>
+    </top>
 
     <!-- 未绑定任何设备（游客/新账号）：不展示其他用户的设备信息 -->
     <view v-if="!devices.length" class="empty-box">
       <text class="empty-title">暂未绑定设备</text>
-      <text class="empty-sub">{{ guest ? '游客模式没有设备数据，登录账号并绑定设备后才能查看' : '当前账号下没有设备，绑定设备后即可查看心率和血氧数据' }}</text>
+      <text class="empty-sub">{{ guest ? '游客模式没有设备数据，登录账号并绑定设备后才能查看' : '当前账号下没有设备，导入设备信息后即可查看心率和血氧数据' }}</text>
       <button v-if="guest" class="login-btn btn" hover-class="login-btn-active" @click="goLogin">去登录</button>
+      <button v-else class="import-btn btn" hover-class="import-btn-active" @click="openImport">导入设备信息</button>
     </view>
 
     <template v-else>
-    <view class="margin-wrapper">
+    <!-- 设备页签：按实际绑定数量动态生成，单设备时不显示 -->
+    <view v-if="showTabs" class="margin-wrapper">
       <uni-segmented-control
         :current="current"
-        :values="['设备一', '设备二', '更多设备']"
+        :values="tabValues"
         style-type="text"
         active-color="#30BAA1"
         @clickItem="onClickItem"
       />
     </view>
 
-    <!-- 设备一 -->
-    <view v-show="current === 0" class="device-detail">
+    <!-- 设备详情：每台设备一屏 -->
+    <view
+      v-for="(device, index) in devices"
+      :key="device.deviceId || device.id || index"
+      v-show="current === index"
+      class="device-detail"
+    >
       <view class="device-header">
-        <text class="device-name">{{ getDevice(0).name }}</text>
-        <view :class="['status-dot', getDevice(0).online ? 'online' : 'offline']"></view>
-        <text class="status-text">{{ getDevice(0).online ? '在线' : '离线' }}</text>
+        <text class="device-name">{{ displayName(device, index) }}</text>
+        <view :class="['status-dot', device.online ? 'online' : 'offline']"></view>
+        <text class="status-text">{{ device.online ? '在线' : '离线' }}</text>
+        <text v-if="device.source === 'import'" class="device-tag">txt 导入</text>
       </view>
 
       <view class="info-grid">
@@ -133,7 +266,7 @@ function removeDevice(index) {
             <image class="icon" src="@/common/icon/heart.png"></image>
           </view>
           <text class="card-label">心率</text>
-          <text class="card-value">{{ getDevice(0).heartRate }}</text>
+          <text class="card-value">{{ device.heartRate }}</text>
           <text class="card-unit">BPM</text>
         </view>
         <view class="info-card">
@@ -141,7 +274,7 @@ function removeDevice(index) {
             <image class="icon" src="@/common/icon/temperature.png"></image>
           </view>
           <text class="card-label">血氧</text>
-          <text class="card-value">{{ getDevice(0).bloodOxygen }}</text>
+          <text class="card-value">{{ device.bloodOxygen }}</text>
           <text class="card-unit">%</text>
         </view>
       </view>
@@ -152,91 +285,52 @@ function removeDevice(index) {
           <view class="battery-bar">
             <view
               class="battery-fill"
-              :style="{ width: getDevice(0).battery + '%' }"
-              :class="{ low: getDevice(0).battery < 20 }"
+              :style="{ width: (device.battery || 0) + '%' }"
+              :class="{ low: (device.battery || 0) < 20 }"
             ></view>
           </view>
-          <text class="battery-text">{{ getDevice(0).battery }}%</text>
+          <text class="battery-text">{{ device.battery || 0 }}%</text>
         </view>
+      </view>
+
+      <view v-if="!device.online" class="offline-tip">
+        <text>设备离线，暂无数据</text>
       </view>
 
       <button class="call-btn btn" hover-class="btn-active" @click="emergencyCall">
         📞 紧急呼叫
       </button>
-      <button class="del-btn btn" hover-class="del-btn-active" @click="removeDevice(0)">
+      <button class="import-btn btn" hover-class="import-btn-active" @click="openImport">
+        导入设备信息
+      </button>
+      <button class="del-btn btn" hover-class="del-btn-active" @click="removeDevice(index)">
         删除设备
       </button>
-    </view>
-
-    <!-- 设备二 -->
-    <view v-show="current === 1" class="device-detail">
-      <view v-if="devices.length < 2" class="empty-box">
-        <text class="empty-title">暂无设备二</text>
-        <text class="empty-sub">绑定第二台设备后会显示在这里</text>
-      </view>
-      <template v-else>
-      <view class="device-header">
-        <text class="device-name">{{ getDevice(1).name }}</text>
-        <view :class="['status-dot', getDevice(1).online ? 'online' : 'offline']"></view>
-        <text class="status-text">{{ getDevice(1).online ? '在线' : '离线' }}</text>
-      </view>
-
-      <view class="info-grid">
-        <view class="info-card disabled">
-          <view class="card-icon" style="background: #f0f0f0;">
-            <image class="icon" src="@/common/icon/heart.png"></image>
-          </view>
-          <text class="card-label">心率</text>
-          <text class="card-value">{{ getDevice(1).heartRate }}</text>
-          <text class="card-unit">BPM</text>
-        </view>
-        <view class="info-card disabled">
-          <view class="card-icon" style="background: #f0f0f0;">
-            <image class="icon" src="@/common/icon/temperature.png"></image>
-          </view>
-          <text class="card-label">血氧</text>
-          <text class="card-value">{{ getDevice(1).bloodOxygen }}</text>
-          <text class="card-unit">%</text>
-        </view>
-      </view>
-
-      <view class="battery-section">
-        <text class="section-title">电量</text>
-        <view class="battery-bar-wrapper">
-          <view class="battery-bar">
-            <view class="battery-fill" :style="{ width: getDevice(1).battery + '%' }"></view>
-          </view>
-          <text class="battery-text">{{ getDevice(1).battery }}%</text>
-        </view>
-      </view>
-
-      <view class="offline-tip">
-        <text>设备离线，暂无数据</text>
-      </view>
-
-      <button class="del-btn btn" hover-class="del-btn-active" @click="removeDevice(1)">
-        删除设备
-      </button>
-      </template>
-    </view>
-
-    <!-- 更多设备 -->
-    <view v-show="current === 2" class="device-list">
-      <view v-if="devices.length <= 2" class="empty-box">
-        <text class="empty-title">没有其他设备</text>
-        <text class="empty-sub">设备一、设备二之外的设备会显示在这里</text>
-      </view>
-      <view class="device-list-item" v-for="device in devices.slice(2)" :key="device.id">
-        <view class="item-left">
-          <view :class="['status-dot', device.online ? 'online' : 'offline']"></view>
-          <text class="item-name">{{ device.name }}</text>
-        </view>
-        <view class="item-right">
-          <text class="item-battery">{{ device.battery }}%</text>
-        </view>
-      </view>
     </view>
     </template>
+
+    <!-- ============ 导入设备信息面板 ============ -->
+    <view v-if="importOpen" class="sheet-mask" @click="importOpen = false">
+      <view class="sheet" @click.stop>
+        <view class="sheet-head">
+          <text class="sheet-title">导入设备信息</text>
+          <text class="sheet-close" @click="importOpen = false">✕</text>
+        </view>
+        <text class="sheet-tip">导入 OneNET 设备信息 txt 后，后台会用该设备的密钥读取心率与血氧。</text>
+        <button class="sheet-btn file" hover-class="sheet-btn-active" @click="importDeviceFromTxt">
+          📄 选择 txt 文件导入
+        </button>
+        <textarea
+          class="sheet-text"
+          v-model="pasteText"
+          placeholder="也可以直接粘贴设备信息文本（产品ID / 设备ID / 设备密钥 / token）"
+          :maxlength="-1"
+        />
+        <button class="sheet-btn paste" hover-class="sheet-btn-active" @click="importDeviceFromPasted">
+          识别并导入（粘贴内容）
+        </button>
+      </view>
+    </view>
 
     <xiaohua-agent />
   </view>
@@ -250,6 +344,27 @@ function removeDevice(index) {
   &::before {
     content: '';
     display: table;
+  }
+}
+
+// 右上角「导入设备」按钮
+.top-action {
+  width: 100rpx;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  .ta-ic {
+    width: 60rpx;
+    height: 60rpx;
+    line-height: 60rpx;
+    text-align: center;
+    border-radius: 50%;
+    background-color: #30BAA1;
+    color: #fff;
+    font-size: 40rpx;
+    font-weight: bold;
   }
 }
 
@@ -292,6 +407,21 @@ function removeDevice(index) {
   .login-btn-active {
     background-color: darken(#30BAA1, 10%);
   }
+
+  .import-btn {
+    margin-top: 36rpx;
+    width: 320rpx;
+    height: 84rpx;
+    line-height: 84rpx;
+    border-radius: 20rpx;
+    background-color: #2A82E4;
+    color: #fff;
+    font-size: 30rpx;
+  }
+
+  .import-btn-active {
+    background-color: darken(#2A82E4, 10%);
+  }
 }
 
 .device-detail {
@@ -320,6 +450,15 @@ function removeDevice(index) {
       font-size: 26rpx;
       color: #999;
     }
+
+    .device-tag {
+      margin-left: 16rpx;
+      padding: 2rpx 12rpx;
+      border-radius: 8rpx;
+      background: #eaf4ff;
+      color: #2A82E4;
+      font-size: 20rpx;
+    }
   }
 
   .info-grid {
@@ -336,10 +475,6 @@ function removeDevice(index) {
       flex-direction: column;
       align-items: center;
       box-shadow: 0 4rpx 16rpx rgba(0, 0, 0, 0.05);
-
-      &.disabled {
-        opacity: 0.5;
-      }
 
       .card-icon {
         width: 100rpx;
@@ -438,6 +573,15 @@ function removeDevice(index) {
     color: $theme-color;
   }
 
+  .import-btn {
+    background-color: #2A82E4;
+    color: #fff;
+  }
+
+  .import-btn-active {
+    background-color: darken(#2A82E4, 10%);
+  }
+
   .del-btn {
     background-color: #F6D6D6;
     color: #DD5959;
@@ -452,41 +596,81 @@ function removeDevice(index) {
   }
 }
 
-.device-list {
-  .device-list-item {
+/* ============ 导入设备信息底部面板 ============ */
+.sheet-mask {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(28, 43, 54, 0.45);
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+}
+
+.sheet {
+  width: 100%;
+  box-sizing: border-box;
+  background: #fff;
+  border-radius: 28rpx 28rpx 0 0;
+  padding: 36rpx 36rpx 60rpx;
+
+  .sheet-head {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    background-color: #fff;
-    border-radius: 20rpx;
-    padding: 30rpx;
+    margin-bottom: 16rpx;
+
+    .sheet-title {
+      font-size: 34rpx;
+      font-weight: bold;
+      color: #333;
+    }
+
+    .sheet-close {
+      margin-left: auto;
+      font-size: 32rpx;
+      color: #999;
+      padding: 0 10rpx;
+    }
+  }
+
+  .sheet-tip {
+    display: block;
+    font-size: 24rpx;
+    color: #999;
+    line-height: 1.6;
+    margin-bottom: 24rpx;
+  }
+
+  .sheet-btn {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 20rpx 0;
+    border-radius: 16rpx;
+    color: #fff;
+    font-size: 30rpx;
     margin-bottom: 20rpx;
 
-    .item-left {
-      display: flex;
-      align-items: center;
+    &.file { background-color: #30BAA1; }
+    &.paste { background-color: #2A82E4; }
+  }
 
-      .status-dot {
-        width: 16rpx;
-        height: 16rpx;
-        border-radius: 50%;
-        margin-right: 16rpx;
+  .sheet-btn-active {
+    opacity: 0.85;
+    color: #eee;
+  }
 
-        &.online { background-color: #30BAA1; }
-        &.offline { background-color: #ccc; }
-      }
-
-      .item-name {
-        font-size: 32rpx;
-      }
-    }
-
-    .item-right {
-      .item-battery {
-        font-size: 28rpx;
-        color: #999;
-      }
-    }
+  .sheet-text {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 160rpx;
+    background-color: #f7f9fa;
+    border-radius: 12rpx;
+    padding: 20rpx;
+    font-size: 26rpx;
+    color: #333;
+    margin-bottom: 20rpx;
   }
 }
 </style>

@@ -79,6 +79,13 @@ function clearSession() {
   setUserId('');
 }
 
+/** 只更新用户资料（不动 token），用于昵称 / 性别 / 头像变更后同步本地会话。 */
+export function saveUser(user) {
+  if (!user) return;
+  authState.user = { ...(authState.user || {}), ...user };
+  writeStorage(USER_KEY, authState.user);
+}
+
 export function hasSession() {
   return Boolean(authState.token);
 }

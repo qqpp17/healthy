@@ -24,7 +24,8 @@
 			"path" : "pages/admin/index",
 			"style" :
 			{
-				"navigationBarTitleText" : "管理后台",
+				"navigationBarTitleText" : "福禄寿管理后台",
+				"navigationStyle" : "custom",
 				"enablePullDownRefresh" : false
 			}
 		},

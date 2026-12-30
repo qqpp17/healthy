@@ -39,6 +39,9 @@ const state = reactive({
   // 设备列表按账号隔离：只含当前账号绑定的设备，游客为空
   devices: [],
 
+  // 后端登记的全部设备（含最新数据与在线状态），用于判断哪些绑定设备真的在上报
+  backendDevices: [],
+
   user: { ...GUEST_USER },
 
   connected: false,
@@ -54,6 +57,9 @@ function syncAuthUser() {
     username: user.username,
     nickname: user.nickname || user.username,
     gender: user.gender || '未设置',
+    age: user.age ?? null,
+    avatar: user.avatar || '',
+    avatar_ts: user.avatar_ts || 0,
     guardians: user.guardians ?? 1,
     devices: state.devices.length,
   } : { ...GUEST_USER };
@@ -61,16 +67,35 @@ function syncAuthUser() {
 
 watch(() => authState.user, syncAuthUser, { deep: true, immediate: true });
 
-/** 当前账号能否看到实时设备数据：必须绑定了正在上报的那台设备 */
+/**
+ * 当前账号能否看到实时设备数据：
+ * 必须绑定了后端正在轮询的设备（手动绑定或 txt 导入都算）
+ */
 function canSeeDeviceData() {
   if (!authState.user || isGuest()) return false;
-  return state.devices.some(d => d.deviceId === config.ONENET_DEVICE);
+  return state.devices.some(d => state.backendDevices.some(b => b.deviceId === d.deviceId));
+}
+
+/** 主设备：绑定列表里第一台后端也在轮询的设备 */
+function primaryBoundDevice() {
+  return state.devices.find(d => state.backendDevices.some(b => b.deviceId === d.deviceId)) || null;
+}
+
+/** 拉取后端设备清单（默认设备 + txt 导入的设备） */
+async function fetchBackendDevices() {
+  try {
+    const list = await api.getDevices();
+    state.backendDevices = Array.isArray(list) ? list : [];
+  } catch (e) {
+    console.log('[Store] 拉取后端设备清单失败');
+  }
 }
 
 /** 按账号刷新设备绑定：游客/未登录清空；已登录取自己的绑定列表 */
 async function syncDevicesForUser() {
   if (!authState.user || isGuest()) {
     state.devices = [];
+    state.backendDevices = [];
     state.deviceData = zeroDeviceData();
     return;
   }
@@ -80,14 +105,24 @@ async function syncDevicesForUser() {
   } catch (e) {
     console.log('[Store] 拉取绑定设备失败');
   }
-  state.devices = bound.map((d, i) => ({
-    id: i + 1,
-    name: d.name || d.device_id,
-    deviceId: d.device_id,
-    productId: d.product_id || '',
-    battery: state.deviceData.battery,
-    online: false,
-  }));
+  await fetchBackendDevices();
+
+  state.devices = bound.map((d, i) => {
+    const live = state.backendDevices.find(b => b.deviceId === d.device_id) || {};
+    return {
+      id: i + 1,
+      name: live.name || d.name || d.device_id,
+      deviceId: d.device_id,
+      productId: d.product_id || '',
+      source: d.source || 'manual',
+      battery: live.battery ?? 100,
+      online: !!live.online,
+      heartRate: live.heartRate ?? 0,
+      bloodOxygen: live.bloodOxygen ?? 0,
+      status: live.status || '等待数据',
+      lastUpdate: live.lastUpdate || 0,
+    };
+  });
   if (canSeeDeviceData()) {
     fetchLatestData();
   } else {
@@ -99,6 +134,11 @@ watch(() => authState.user && authState.user.id, () => {
   syncDevicesForUser();
 });
 
+// 绑定设备变化（导入 / 解绑 / 切换账号）后同步 WebSocket 订阅范围
+watch(() => state.devices.map(d => d.deviceId).join(','), () => {
+  sendDeviceSubscription();
+});
+
 // ============ WebSocket 连接 ============
 let wsConnecting = false;
 let handlersRegistered = false;
@@ -107,6 +147,21 @@ let reconnectAttempts = 0;
 let httpPollTimer = null;
 const MAX_RECONNECT_ATTEMPTS = 10;
 const BASE_RECONNECT_DELAY = 5000;
+
+/** 告诉后端只推送当前账号绑定的设备；旧版后端忽略该消息，保持全量推送 */
+function sendDeviceSubscription() {
+  if (!state.connected) return;
+  const deviceIds = state.devices.map(d => d.deviceId).filter(Boolean);
+  if (!deviceIds.length) return;
+  try {
+    uni.sendSocketMessage({
+      data: JSON.stringify({ type: 'subscribe', deviceIds }),
+      fail: () => {},
+    });
+  } catch (e) {
+    // 不支持 sendSocketMessage 的平台继续走 HTTP 轮询兜底
+  }
+}
 
 function registerSocketHandlers() {
   if (handlersRegistered) return;
@@ -118,6 +173,7 @@ function registerSocketHandlers() {
     state.connected = true;
     reconnectAttempts = 0;
     clearReconnect();
+    sendDeviceSubscription();
   });
 
   uni.onSocketMessage((res) => {
@@ -255,6 +311,45 @@ function updateDeviceData(data) {
     timestamp: data.timestamp ?? Date.now(),
   };
 
+  const deviceId = data.deviceId || '';
+  let updateGlobal = true;
+
+  if (deviceId) {
+    // 按设备 ID 归属：只更新自己绑定的那台设备
+    const index = state.devices.findIndex(d => d.deviceId === deviceId);
+    if (index < 0) return;
+    const device = state.devices[index];
+    state.devices[index] = {
+      ...device,
+      name: next.deviceName || device.name,
+      battery: next.battery,
+      online: next.online,
+      heartRate: next.heartRate,
+      bloodOxygen: next.bloodOxygen,
+      status: next.status,
+      lastUpdate: next.timestamp,
+    };
+    const primary = primaryBoundDevice();
+    updateGlobal = !primary || primary.deviceId === deviceId;
+  } else {
+    // 没有设备标识的推送（如 /api/weart/data）：更新第一台绑定设备
+    const index = state.devices.length ? 0 : -1;
+    if (index >= 0) {
+      const device = state.devices[index];
+      state.devices[index] = {
+        ...device,
+        battery: next.battery,
+        online: next.online,
+        heartRate: next.heartRate,
+        bloodOxygen: next.bloodOxygen,
+        status: next.status,
+        lastUpdate: next.timestamp,
+      };
+    }
+  }
+
+  if (!updateGlobal) return;
+
   const last = state.history[state.history.length - 1];
   const unchanged = last &&
     last.heartRate === next.heartRate &&
@@ -264,16 +359,6 @@ function updateDeviceData(data) {
     last.timestamp === next.timestamp;
 
   state.deviceData = next;
-
-  const boundIndex = state.devices.findIndex(d => d.deviceId === config.ONENET_DEVICE);
-  if (boundIndex >= 0) {
-    state.devices[boundIndex] = {
-      ...state.devices[boundIndex],
-      name: state.deviceData.deviceName,
-      battery: state.deviceData.battery,
-      online: state.deviceData.online,
-    };
-  }
 
   if (!unchanged) {
     state.history.push({ ...state.deviceData });
@@ -329,13 +414,17 @@ async function fetchUser() {
 /** App 启动时统一初始化：WebSocket + HTTP 兜底 + 首次拉取 */
 function initApp() {
   connectWebSocket();
+  fetchBackendDevices();
   fetchLatestData();
   fetchHistory();
   fetchDevices();
   fetchUser();
 
   if (!config.USE_MOCK && !httpPollTimer) {
-    httpPollTimer = setInterval(fetchLatestData, config.REFRESH_INTERVAL);
+    httpPollTimer = setInterval(() => {
+      fetchLatestData();
+      fetchBackendDevices();
+    }, config.REFRESH_INTERVAL);
   }
 }
 
@@ -357,6 +446,7 @@ export function useStore() {
     fetchLatestData,
     fetchHistory,
     fetchDevices,
+    fetchBackendDevices,
     fetchUser,
     updateDeviceData,
     api,

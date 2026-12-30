@@ -5,12 +5,19 @@
 - 长期记忆：把重要事实与画像快照写入向量数据库（Agent/data/vector/*.jsonl），
   通过语义检索在后续对话中召回。
 
+每条长期记忆都带 meta 标注：
+- user_id：归属哪个用户（不同用户的记忆天然隔离）
+- model：产生这条记忆的模型（不同用户/不同场景可能命中不同模型）
+- kind：记忆类型（qa / profile_snapshot / fact / admin_note …）
+- decompose：这条记忆的「拆解记录」，记录规划、工具、证据与每一步的耗时
+
 画像与长期记忆落盘到 Agent/data，服务重启后保留。
 """
 
 from __future__ import annotations
 
 import json
+import secrets
 import threading
 import time
 from collections import deque
@@ -28,6 +35,21 @@ for _d in (DATA_DIR, VECTOR_DIR, PROFILE_DIR):
 
 SHORT_TERM_LIMIT = 20
 PROFILE_FIELDS = ("name", "age", "gender", "region", "dialect", "conditions", "allergies", "taboos", "interests", "notes")
+
+# 记忆类型的中文名，后台展示用
+MEMORY_KIND_LABEL = {
+    "qa": "问答记忆",
+    "profile_snapshot": "画像快照",
+    "fact": "事实记忆",
+    "admin_note": "后台备注",
+}
+
+# 未标注模型的旧数据（升级前写入的记忆没有 model 字段）
+UNKNOWN_MODEL = "未标注"
+
+
+def kind_label(kind: str) -> str:
+    return MEMORY_KIND_LABEL.get(kind or "", kind or "未知")
 
 
 def _now() -> str:
@@ -144,10 +166,70 @@ class MemoryManager:
             self._profiles[user_id] = UserProfile(user_id)
         return self._profiles[user_id]
 
+    def profile_data(self, user_id: str) -> dict:
+        """只读取画像内容，不创建新画像文件（后台只读聚合用）。"""
+        path = PROFILE_DIR / f"{user_id}.json"
+        if path.exists():
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return {}
+        return {}
+
+    def list_profiles(self) -> list[dict]:
+        """读取全部画像文件。"""
+        out = []
+        if PROFILE_DIR.exists():
+            for f in sorted(PROFILE_DIR.glob("*.json")):
+                try:
+                    out.append(json.loads(f.read_text(encoding="utf-8")))
+                except (OSError, json.JSONDecodeError):
+                    continue
+        return out
+
+    def update_profile(self, user_id: str, patch: dict) -> dict:
+        """后台编辑画像字段。空值不覆盖，未知字段忽略。"""
+        prof = self.profile(user_id)
+        for key in PROFILE_FIELDS:
+            if key not in patch:
+                continue
+            value = patch[key]
+            if key in ("conditions", "allergies", "taboos", "interests"):
+                items = value if isinstance(value, list) else ([] if value in (None, "") else [value])
+                prof.data[key] = [str(v).strip() for v in items if str(v).strip()]
+            elif key == "age":
+                if value in (None, ""):
+                    prof.data[key] = None
+                else:
+                    try:
+                        prof.data[key] = int(value)
+                    except (TypeError, ValueError):
+                        raise ValueError("年龄必须是数字")
+            else:
+                prof.data[key] = "" if value is None else str(value).strip()
+        prof.save()
+        return prof.data
+
     # ---------- 长期记忆 ----------
-    def remember(self, user_id: str, text: str, kind: str = "fact", extra: dict | None = None) -> dict:
-        mem_id = f"{user_id}:{kind}:{int(time.time() * 1000)}"
+    def remember(
+        self,
+        user_id: str,
+        text: str,
+        kind: str = "fact",
+        extra: dict | None = None,
+        model: str = "",
+        decompose: dict | None = None,
+    ) -> dict:
+        """写入一条长期记忆。
+
+        model：产生这条记忆的模型名；decompose：该记忆的拆解记录（规划/步骤/证据）。
+        """
+        mem_id = f"{user_id}:{kind}:{int(time.time() * 1000)}:{secrets.token_hex(2)}"
         meta = {"user_id": user_id, "kind": kind, "ts": _now(), **(extra or {})}
+        if model:
+            meta["model"] = model
+        if decompose:
+            meta["decompose"] = decompose
         self.long_term.add(id=mem_id, text=text, meta=meta)
         return {"id": mem_id}
 
@@ -167,9 +249,104 @@ class MemoryManager:
     def user_memories(self, user_id: str) -> list[dict]:
         return [it for it in self.long_term.all() if it["meta"].get("user_id") == user_id]
 
+    def memories_by_user(self) -> dict[str, list[dict]]:
+        """把所有长期记忆按 user_id 分组（后台聚合用）。"""
+        grouped: dict[str, list[dict]] = {}
+        for item in self.long_term.all():
+            uid = item.get("meta", {}).get("user_id") or "unknown"
+            grouped.setdefault(uid, []).append(item)
+        return grouped
+
+    @staticmethod
+    def model_of(item: dict) -> str:
+        """取记忆的模型标注；旧数据没有 model 字段时返回「未标注」。"""
+        return (item.get("meta", {}) or {}).get("model") or UNKNOWN_MODEL
+
+    def model_stats(self, items: list[dict]) -> list[dict]:
+        """按模型统计记忆条数，并带上各模型的记忆类型分布。"""
+        stats: dict[str, dict] = {}
+        for item in items:
+            model = self.model_of(item)
+            meta = item.get("meta", {}) or {}
+            bucket = stats.setdefault(model, {"model": model, "count": 0, "kinds": {}, "last_ts": ""})
+            bucket["count"] += 1
+            kind = meta.get("kind") or "unknown"
+            bucket["kinds"][kind] = bucket["kinds"].get(kind, 0) + 1
+            ts = meta.get("ts") or ""
+            if ts > bucket["last_ts"]:
+                bucket["last_ts"] = ts
+        return sorted(stats.values(), key=lambda x: (-x["count"], x["model"]))
+
+    def memory_stats(self, items: list[dict]) -> dict:
+        """按类型/模型/意图/会话四个维度统计记忆。"""
+        by_kind: dict[str, int] = {}
+        by_model: dict[str, int] = {}
+        by_intent: dict[str, int] = {}
+        sessions: dict[str, dict] = {}
+        for item in items:
+            meta = item.get("meta", {}) or {}
+            kind = meta.get("kind") or "unknown"
+            by_kind[kind] = by_kind.get(kind, 0) + 1
+            by_model[self.model_of(item)] = by_model.get(self.model_of(item), 0) + 1
+            intent = meta.get("intent") or ""
+            if intent:
+                by_intent[intent] = by_intent.get(intent, 0) + 1
+            sid = meta.get("session_id") or ""
+            if sid:
+                bucket = sessions.setdefault(sid, {"session_id": sid, "count": 0, "last_ts": ""})
+                bucket["count"] += 1
+                ts = meta.get("ts") or ""
+                if ts > bucket["last_ts"]:
+                    bucket["last_ts"] = ts
+        return {
+            "total": len(items),
+            "by_kind": by_kind,
+            "by_model": by_model,
+            "by_intent": by_intent,
+            "sessions": sorted(sessions.values(), key=lambda x: x["last_ts"], reverse=True),
+        }
+
+    def delete_memory(self, user_id: str, mem_id: str) -> bool:
+        """删除某条记忆；只能删自己用户的记忆。"""
+        for item in self.long_term.all():
+            if item.get("id") == mem_id and (item.get("meta", {}) or {}).get("user_id") == user_id:
+                return self.long_term.delete(mem_id)
+        return False
+
+    def add_admin_note(self, user_id: str, text: str, operator: str = "") -> dict:
+        """后台人工补充一条记忆备注。"""
+        text = (text or "").strip()
+        if not text:
+            raise ValueError("备注内容不能为空")
+        return self.remember(
+            user_id,
+            f"[后台备注] {text}",
+            kind="admin_note",
+            model="admin",
+            extra={"operator": operator or "admin"},
+            decompose={"source": "admin", "note": text},
+        )
+
+    def purge_user(self, user_id: str) -> dict:
+        """彻底删除某用户：长期记忆 + 画像文件（注销账号时调用）。"""
+        removed = 0
+        for item in self.long_term.all():
+            if (item.get("meta", {}) or {}).get("user_id") == user_id:
+                if self.long_term.delete(item.get("id", "")):
+                    removed += 1
+        path = PROFILE_DIR / f"{user_id}.json"
+        profile_removed = path.exists()
+        if profile_removed:
+            try:
+                path.unlink()
+            except OSError:
+                profile_removed = False
+        self._profiles.pop(user_id, None)
+        return {"memories": removed, "profile_removed": profile_removed}
+
     # ---------- 画像快照沉淀 ----------
-    def snapshot_profile(self, user_id: str) -> dict:
+    def snapshot_profile(self, user_id: str, model: str = "") -> dict:
         """把当前画像写成一条长期记忆，便于跨会话召回。"""
         prof = self.profile(user_id)
         summary = prof.summary_text()
-        return self.remember(user_id, f"用户画像快照：{summary}", kind="profile_snapshot")
+        return self.remember(user_id, f"用户画像快照：{summary}", kind="profile_snapshot", model=model)

@@ -41,8 +41,11 @@ function parseWeartData(raw) {
       accZ: accz == null ? undefined : Number(accz) || 0,
       status: getHealthStatus(heartRate, bloodOxygen),
       battery: raw.battery ?? 100,
-      deviceName: 'Heart Test',
-      reportTime: raw.reportTime ?? Date.now(),
+      deviceName: raw.deviceName ?? 'Heart Test',
+      deviceId: raw.deviceId,
+      productId: raw.productId,
+      online: raw.online,
+      reportTime: raw.reportTime ?? raw.timestamp ?? Date.now(),
     };
   }
 
@@ -59,6 +62,8 @@ function parseWeartData(raw) {
       status: raw.status ?? getHealthStatus(heartRate, bloodOxygen),
       battery: raw.battery ?? 100,
       deviceName: raw.deviceName ?? 'Heart Test',
+      deviceId: raw.deviceId,
+      productId: raw.productId,
       reportTime: raw.reportTime ?? raw.timestamp ?? Date.now(),
       online: raw.online,
     };

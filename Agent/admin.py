@@ -3,18 +3,20 @@
 账号信息持久化到 Agent/data/admin.json。首次运行用 .env 的默认账号初始化。
 密码用 salted SHA-256 存储，不存明文。登录发放内存令牌（重启失效）。
 
-角色与权限：
-- super_admin  全部权限（画像查看/分析、违禁词管理、账号管理）
-- analyst      只看用户画像与分析（无违禁词、无账号管理）
-- moderator    只管违禁词边界（无画像、无账号管理）
-- user         普通用户（无任何 admin 权限，只走 C 端对话）
+角色与权限（后台只保留两种角色）：
+- super_admin  超级管理员，全部权限（用户管理、画像查看/分析、记忆拆解、违禁词管理、账号管理）
+- user         普通用户，无任何后台权限（可登录拿到令牌，但菜单为空、后台接口一律 403）
 
 权限位：
 - profile:read      查看用户画像
+- profile:write     修改用户画像
 - analytics:read    查看画像聚合分析
 - moderation:read   查看违禁词策略
 - moderation:write  增删改违禁词与边界
-- user:manage       管理员账号增删改查
+- user:read         查看小程序用户列表与详情
+- user:manage       管理小程序用户与后台账号（增删改）
+- memory:read       查看用户记忆与拆解记录
+- memory:write      增删用户记忆（后台备注、删除记忆）
 """
 
 from __future__ import annotations
@@ -39,33 +41,37 @@ DEFAULT_PASS = os.getenv("ADMIN_PASSWORD", "admin123").strip() or "admin123"
 # 权限全集
 ALL_PERMS = {
     "profile:read",
+    "profile:write",
     "analytics:read",
     "moderation:read",
     "moderation:write",
+    "user:read",
     "user:manage",
+    "memory:read",
+    "memory:write",
 }
 
-# 角色 -> 权限
+# 角色 -> 权限（后台只保留两种角色：超级管理员 / 普通用户）
 ROLE_PERMS: dict[str, set[str]] = {
     "super_admin": set(ALL_PERMS),
-    "analyst": {"profile:read", "analytics:read"},
-    "moderator": {"moderation:read", "moderation:write"},
     "user": set(),
 }
 
 # 权限 -> 菜单（前端据此渲染侧边栏）
+# icon 字段是线性图标的标识名（对应前端 utils/line-icons.js 里的图标表），
+# 不再使用 emoji，保证后台视觉统一。
+# 菜单按职责收敛：画像查看/编辑统一放在「用户管理」的用户详情里，
+# 跨用户的记忆浏览与画像分布分析合并到「记忆与画像」，不再单列重复入口。
 MENU_CATALOG = [
-    {"key": "dashboard", "label": "概览", "perm": "analytics:read", "icon": "📊"},
-    {"key": "profiles", "label": "用户画像", "perm": "profile:read", "icon": "👤"},
-    {"key": "analytics", "label": "画像分析", "perm": "analytics:read", "icon": "📈"},
-    {"key": "moderation", "label": "违禁词边界", "perm": "moderation:read", "icon": "🛡️"},
-    {"key": "accounts", "label": "账号管理", "perm": "user:manage", "icon": "⚙️"},
+    {"key": "dashboard", "label": "概览", "perm": "analytics:read", "icon": "grid"},
+    {"key": "users", "label": "用户管理", "perm": "user:read", "icon": "users"},
+    {"key": "memories", "label": "记忆与画像", "perm": "memory:read", "icon": "layers"},
+    {"key": "moderation", "label": "违禁词边界", "perm": "moderation:read", "icon": "shield"},
+    {"key": "accounts", "label": "账号管理", "perm": "user:manage", "icon": "gear"},
 ]
 
 ROLE_LABEL = {
     "super_admin": "超级管理员",
-    "analyst": "数据分析员",
-    "moderator": "内容审核员",
     "user": "普通用户",
 }
 
@@ -87,14 +93,15 @@ class AdminStore:
                 self.accounts = json.loads(ADMIN_FILE.read_text(encoding="utf-8"))
             except (json.JSONDecodeError, OSError):
                 self.accounts = {}
-        # 迁移旧角色 admin -> super_admin
+        # 迁移旧角色：admin -> super_admin；其它已废弃角色（analyst/moderator）降为普通用户
         migrated = False
         for acc in self.accounts.values():
-            if acc.get("role") == "admin":
+            role = acc.get("role")
+            if role == "admin":
                 acc["role"] = "super_admin"
                 migrated = True
-            elif acc.get("role") not in ROLE_PERMS:
-                acc["role"] = "super_admin"
+            elif role not in ROLE_PERMS:
+                acc["role"] = "user"
                 migrated = True
         if migrated:
             self._persist()
@@ -104,7 +111,7 @@ class AdminStore:
     def _persist(self) -> None:
         ADMIN_FILE.write_text(json.dumps(self.accounts, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def create_user(self, username: str, password: str, role: str = "analyst") -> dict:
+    def create_user(self, username: str, password: str, role: str = "user") -> dict:
         username = username.strip()
         if not username or not password:
             raise ValueError("用户名和密码不能为空")

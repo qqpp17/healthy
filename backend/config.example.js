@@ -33,11 +33,18 @@ function detectLanHost() {
 }
 
 module.exports = {
-  port: 3000,
+  port: Number(process.env.PORT) || 3000,
   // 仅用于启动日志展示；可在环境变量 LAN_HOST 中手动覆盖
   lanHost: process.env.LAN_HOST || detectLanHost(),
 
   dataSource: 'weart',
+
+  /**
+   * Agent 写入的设备绑定文件路径（相对 backend/ 目录，也可写绝对路径）。
+   * 后端会定时读取该文件，把 Agent 导入的 txt 设备加入轮询清单，
+   * 因此 Agent 导入的设备无需重启后端即可开始上报数据。
+   */
+  deviceBindingFile: '../agent/data/device_bindings.json',
 
   onenet: {
     // 从 OneNET 控制台的产品与设备信息中填写，不要使用示例占位符启动云端轮询。
@@ -71,6 +78,27 @@ module.exports = {
     username: 'YOUR_PRODUCT_ID',
     password: 'YOUR_ONENET_DEVICE_TOKEN',
     enabled: false,
+
+    /**
+     * 导入设备的数据接入优化：
+     * 用 txt 中的 token / MQTT 参数，为每台导入设备建立独立 MQTT 订阅，
+     * 订阅成功时暂停该设备的 HTTP 轮询；订阅失败或长时间无数据时自动回退轮询。
+     */
+    deviceSubscriptions: {
+      enabled: process.env.MQTT_DEVICE_SUBSCRIPTIONS !== 'false',
+      // 可选：订阅专用凭据（产品级 subscriber token / 自建 Broker 账号）。
+      // 留空时沿用 txt 中的设备凭据；OneNET 设备 token 要求 clientId=设备名，
+      // 与硬件冲突时会自动回退 HTTP 轮询，配置产品级订阅凭据后即可实时 MQTT。
+      username: '',
+      password: '',
+      // MQTT 静默超过该时长（ms）即回退到 HTTP 轮询
+      fallbackAfterMs: 15000,
+      // 后端订阅客户端 ID 前缀（实际会追加设备 ID 与随机后缀，避免踢掉硬件）
+      clientIdPrefix: 'backend_sub',
+      // 单条设备 MQTT 连接重试间隔（ms）
+      retryDelayMs: 60000,
+    },
+    connectTimeout: 10000,
   },
 
   websocket: {

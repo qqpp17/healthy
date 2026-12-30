@@ -22,6 +22,8 @@ function openUserCenter() {
 		<view class="notice">
 			<image class="icon" src="@/common/icon/notification.png" mode=""></image>
 		</view>
+		<!-- 页面自定义的右上角操作（如设备页的「导入设备」） -->
+		<slot name="right"></slot>
 	</view>
 </template>
 
@@ -61,4 +63,5 @@ function openUserCenter() {
 		height: 50rpx;
 	}
 }
+
 </style>

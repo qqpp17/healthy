@@ -44,6 +44,31 @@ export function bindDevice(deviceId, name = '', productId = '') {
   });
 }
 
+/**
+ * 解析 OneNET 设备信息 txt（只识别，不绑定）。
+ * @param {string} content - txt 文本内容
+ * @param {string} filename - 原始文件名，用于展示
+ * @returns {object} 识别结果：产品 ID、设备 ID、token、MQTT 信息、告警
+ */
+export async function parseDeviceFile(content, filename = '') {
+  const body = await request('/api/user/devices/import/parse', {
+    method: 'POST',
+    data: { content, filename },
+  });
+  return body.profile || {};
+}
+
+/**
+ * 导入 txt 设备：识别 → 绑定到当前账号 → 后端开始上报。
+ * @returns {object} { device, profile, registered, warnings }
+ */
+export async function importDeviceFile(content, filename = '', name = '') {
+  return request('/api/user/devices/import', {
+    method: 'POST',
+    data: { content, filename, name },
+  });
+}
+
 export function unbindDevice(deviceId) {
   return request('/api/user/devices/unbind', {
     method: 'POST',
@@ -51,4 +76,4 @@ export function unbindDevice(deviceId) {
   });
 }
 
-export default { getBoundDevices, bindDevice, unbindDevice };
+export default { getBoundDevices, bindDevice, parseDeviceFile, importDeviceFile, unbindDevice };

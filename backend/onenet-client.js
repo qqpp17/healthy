@@ -31,6 +31,10 @@ function httpsRequest(options, body) {
       });
     });
     req.on('error', reject);
+    // 防止单次云端请求挂起阻塞该设备的轮询循环
+    req.setTimeout(options.timeout || 8000, () => {
+      req.destroy(new Error('OneNET 请求超时'));
+    });
     if (body) req.write(body);
     req.end();
   });
@@ -142,6 +146,7 @@ async function setDeviceProperty(onenet, params) {
 
 /**
  * 启动定时轮询，回调 onData(标准化数据)
+ * 多设备轮询见 device-registry.js，这里只保留单设备的原始轮询实现供单独使用。
  */
 function startPolling(onenet, onData, onError) {
   if (!onenet.apiKey && !onenet.authorization) {

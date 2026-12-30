@@ -2,10 +2,14 @@
 
 与 admin.py 的后台 RBAC 账号隔离：这里注册的账号只用于小程序端，不能访问管理接口。
 账号数据保存在 Agent/data/users.json；密码使用 PBKDF2-SHA256 加盐哈希，不保存明文。
+
+用户可自助维护的资料：昵称、性别、年龄；头像存到 Agent/data/avatars/<user_id>.<ext>。
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -18,15 +22,31 @@ from pathlib import Path
 import config
 
 USER_FILE = config.BASE_DIR / "data" / "users.json"
+AVATAR_DIR = config.BASE_DIR / "data" / "avatars"
 USERNAME_RE = re.compile(r"^[\w\-\u4e00-\u9fff]{3,24}$")
 PASSWORD_ITERATIONS = 120_000
 TOKEN_TTL_SECONDS = 7 * 24 * 3600
+
+# 头像允许的图片类型
+AVATAR_TYPES = {
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+}
+# 单张头像最大 3MB（base64 之后约 4MB）
+AVATAR_MAX_BYTES = 3 * 1024 * 1024
+
+GENDERS = ("男", "女", "未设置")
 
 
 class UserAuthStore:
     def __init__(self, file_path: Path | None = None):
         self.path = Path(file_path) if file_path else USER_FILE
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.avatar_dir = self.path.parent / "avatars"
+        self.avatar_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._tokens: dict[str, dict] = {}
         self.accounts: dict[str, dict] = {}
@@ -79,6 +99,8 @@ class UserAuthStore:
             "username": account["username"],
             "nickname": account.get("nickname") or account["username"],
             "gender": account.get("gender") or "未设置",
+            "age": account.get("age"),
+            "avatar": account.get("avatar") or "",
             "guardians": 1,
             "role": "guest" if is_guest else "user",
             "is_guest": is_guest,
@@ -111,6 +133,8 @@ class UserAuthStore:
                 "username": username,
                 "nickname": display_name,
                 "gender": "未设置",
+                "age": None,
+                "avatar": "",
                 "salt": salt,
                 "password_hash": self._hash(password, salt),
                 "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -175,6 +199,130 @@ class UserAuthStore:
             ):
                 raise ValueError("用户名或密码错误")
             return self._issue_token(key), self._public(account)
+
+    # ---------- 个人资料（用户自助维护） ----------
+    def _find_account(self, user_id: str) -> tuple[str, dict] | None:
+        """按 user_id 找账号，返回 (存储 key, 账号)。"""
+        with self._lock:
+            for key, account in self.accounts.items():
+                if account.get("id") == user_id:
+                    return key, account
+            for key, account in self._guests.items():
+                if account.get("id") == user_id:
+                    return key, account
+            return None
+
+    def update_profile(self, user_id: str, nickname: str = "", gender: str = "", age=None) -> dict:
+        """更新昵称 / 性别 / 年龄。传空字符串表示不改。"""
+        found = self._find_account(user_id)
+        if not found:
+            raise ValueError("用户不存在")
+        key, account = found
+        with self._lock:
+            if nickname:
+                name = nickname.strip()
+                if not name:
+                    raise ValueError("昵称不能为空")
+                if len(name) > 24:
+                    raise ValueError("昵称不能超过 24 个字符")
+                account["nickname"] = name
+            if gender:
+                if gender not in GENDERS:
+                    raise ValueError("性别只能是 男 / 女 / 未设置")
+                account["gender"] = gender
+            if age is not None:
+                try:
+                    value = int(age)
+                except (TypeError, ValueError):
+                    raise ValueError("年龄必须是数字")
+                if value < 0 or value > 120:
+                    raise ValueError("年龄需要在 0-120 之间")
+                account["age"] = value
+            if key in self.accounts:
+                self._persist()
+            return self._public(account)
+
+    # ---------- 头像 ----------
+    def _avatar_path(self, user_id: str) -> Path | None:
+        for suffix in AVATAR_TYPES.values():
+            path = self.avatar_dir / f"{user_id}.{suffix}"
+            if path.exists():
+                return path
+        return None
+
+    def avatar_file(self, user_id: str) -> Path | None:
+        """取头像文件路径，没有则返回 None。"""
+        if not user_id or "/" in user_id or "\\" in user_id:
+            return None
+        return self._avatar_path(user_id)
+
+    def save_avatar(self, user_id: str, data_url: str) -> str:
+        """保存 base64 图片，返回头像文件名。
+
+        data_url 形如 data:image/png;base64,xxxx，也接受纯 base64。
+        """
+        found = self._find_account(user_id)
+        if not found:
+            raise ValueError("用户不存在")
+        if not data_url:
+            raise ValueError("头像数据为空")
+        text = data_url.strip()
+        mime = ""
+        if text.startswith("data:"):
+            header, _, payload = text.partition(",")
+            if "," not in header:
+                raise ValueError("头像数据格式不正确")
+            mime = header[5:].split(";")[0].strip().lower()
+            text = payload
+        if not mime:
+            mime = "image/jpeg"
+        if mime not in AVATAR_TYPES:
+            raise ValueError("只支持 jpg / png / webp / gif 格式的头像")
+        try:
+            raw = base64.b64decode(text, validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("头像数据不是合法的 base64")
+        if not raw:
+            raise ValueError("头像数据为空")
+        if len(raw) > AVATAR_MAX_BYTES:
+            raise ValueError("头像不能超过 3MB")
+
+        suffix = AVATAR_TYPES[mime]
+        target = self.avatar_dir / f"{user_id}.{suffix}"
+        # 清掉旧格式的头像，避免残留多份
+        for old in AVATAR_TYPES.values():
+            old_path = self.avatar_dir / f"{user_id}.{old}"
+            if old_path != target and old_path.exists():
+                try:
+                    old_path.unlink()
+                except OSError:
+                    pass
+        target.write_bytes(raw)
+
+        key, account = found
+        with self._lock:
+            account["avatar"] = f"{user_id}.{suffix}"
+            if key in self.accounts:
+                self._persist()
+        return account["avatar"]
+
+    def delete_avatar(self, user_id: str) -> bool:
+        found = self._find_account(user_id)
+        path = self.avatar_file(user_id)
+        removed = False
+        if path and path.exists():
+            try:
+                path.unlink()
+                removed = True
+            except OSError:
+                removed = False
+        if found:
+            key, account = found
+            with self._lock:
+                account["avatar"] = ""
+                if key in self.accounts:
+                    self._persist()
+        return removed
 
     def check_token(self, token: str) -> dict | None:
         if not token:

@@ -43,6 +43,30 @@ TOOL_FRIENDLY = {
 
 FALLBACK_TAIL = "出现持续胸痛、呼吸困难、意识改变或血氧持续偏低，请立即联系家属并就医。"
 
+# 离线模板模式下没有真正调用大模型，记忆里用这个模型名标记
+LOCAL_MODEL = "local-template"
+
+
+def resolve_model(intent: str, model_called: bool) -> str:
+    """本次回答实际用到的模型名，写进记忆 meta 以便后台区分不同模型。"""
+    if not model_called:
+        return LOCAL_MODEL
+    if intent == "vision":
+        return config.QWEN_VL_MODEL
+    return config.QWEN_MODEL
+
+
+def models_involved(intent: str, model_called: bool) -> list[str]:
+    """本次链路里出现过的所有模型（语音识别、视觉、生成）。"""
+    if not model_called:
+        return [LOCAL_MODEL]
+    models = [config.QWEN_MODEL]
+    if intent == "vision":
+        models.insert(0, config.QWEN_VL_MODEL)
+    if intent == "dialect":
+        models.insert(0, config.ASR_MODEL)
+    return models
+
 
 class DeepAgent:
     def __init__(self, kb, registry, mcp, memory, moderation, max_steps: int = 4):
@@ -89,12 +113,28 @@ class DeepAgent:
             return {"event": "step", "data": step}
 
         # ---------- 0 输入安全边界 ----------
-        guard = self.moderation.check_input(message)
+        guard = self.moderation.check_input(message, user_id=user_id)
         if guard["blocked"]:
             yield emit("guard", "险话题", "您说的这个话题涉及危险内容，我不能帮您处理。", "blocked",
                        ["涉及危险内容", "按规矩拒答，建议找家人或医生帮忙"])
             self.memory.append_turn(session_id, "user", message)
             self.memory.append_turn(session_id, "assistant", guard["reply"])
+            # 拒答同样留下记忆与拆解记录，方便后台追溯哪个用户触发了哪条边界
+            if (message or "").strip():
+                self.memory.remember(
+                    user_id,
+                    f"用户问：{message[:120]}；助手拒答：{guard['reply'][:120]}",
+                    kind="qa",
+                    model=LOCAL_MODEL,
+                    extra={"intent": intent, "mode": "blocked", "session_id": session_id,
+                           "models": [LOCAL_MODEL], "moderation": {"field": "input_block", "hits": guard.get("hits", [])}},
+                    decompose={"plan": "输入命中违禁词边界，直接拒答", "tools": [], "steps": [
+                        {"stage": "S1", "stage_label": "听懂您的问题", "name": "险话题",
+                         "detail": "命中输入拦截词，直接按边界拒答", "status": "blocked",
+                         "evidence": guard.get("hits", []), "elapsed_ms": 0},
+                    ], "sources": [], "gaps": ["输入命中违禁词"], "confidence": None,
+                        "recalled": [], "profile": ""},
+                )
             yield self._answer_event(guard["reply"], steps, sources, session_id, intent, "blocked", None, {})
             return
 
@@ -166,7 +206,9 @@ class DeepAgent:
 
         # ---------- 5 生成回答 ----------
         mode = "online"
-        context_block = self._build_context(intent, request, observations, device_context, profile, session_id, user_id, message, gaps)
+        model_called = False
+        recalled = self.memory.recall(user_id, message or INTENT_LABEL[intent])
+        context_block = self._build_context(intent, request, observations, device_context, profile, session_id, user_id, message, gaps, recalled)
         profile.observe(message, intent, self._extract_entities(message))
         hit_count = sum(len(o.get("data", {}).get("hits", [])) for o in observations.values())
         try:
@@ -179,6 +221,7 @@ class DeepAgent:
                 else:
                     system_prompt = build_system_prompt(intent)
                     answer = llm.chat(system_prompt, context_block)
+                    model_called = True
                     # 硬约束二：联网回答必须可对应到条目编号或设备读数，否则退回离线模板
                     if not self._has_citation(answer, sources, device_context):
                         fallback = self._offline_answer(intent, observations, device_context, gaps)
@@ -195,15 +238,29 @@ class DeepAgent:
             answer = self._offline_answer(intent, observations, device_context, gaps)
 
         # ---------- 6 输出边界 + 交付 ----------
-        masked = self.moderation.mask_output(self._finalize(answer, mode))
+        masked = self.moderation.mask_output(self._finalize(answer, mode), user_id=user_id)
         if masked["blocked"]:
             yield emit("guard", "把不当的话拦住", f"发现不合适的措辞，已经换成规矩的说法。", "done", ["已换成得体的说法"], stage="S5")
         final_answer = masked["text"]
 
-        # 记忆写入
+        # 记忆写入（带模型标注 + 拆解记录，方便后台区分不同用户/模型的记忆）
         self.memory.append_turn(session_id, "assistant", final_answer)
-        if intent in ("chat", "dialect") and message and len(message) >= 6:
-            self.memory.remember(user_id, f"用户问：{message[:120]}；助手答：{final_answer[:160]}", kind="qa")
+        self._remember_turn(
+            user_id=user_id,
+            session_id=session_id,
+            intent=intent,
+            mode=mode,
+            message=message,
+            final_answer=final_answer,
+            plan=plan,
+            steps=steps,
+            sources=sources,
+            gaps=gaps,
+            confidence=confidence,
+            recalled=recalled,
+            model_called=model_called,
+            profile=profile,
+        )
 
         yield emit("deliver", "答案来了", "我把养生手册里的说法整理好了，您看看。", "done",
                    [f"出处：{', '.join(sources[:5]) or '养生手册'}"] + ([reflection] if reflection else []), stage="S6")
@@ -228,12 +285,70 @@ class DeepAgent:
         return {"tools": tools, "rationale": rationale,
                 "evidence": [f"意图 {INTENT_LABEL[intent]}", f"工具序列 {' → '.join(tools)}", f"用户画像 {prof}"]}
 
+    # ============ 记忆写入 ============
+    def _remember_turn(self, user_id, session_id, intent, mode, message, final_answer,
+                       plan, steps, sources, gaps, confidence, recalled, model_called, profile):
+        """把这一轮对话沉淀成长期记忆，并附上「拆解记录」。
+
+        拆解记录包含：规划思路、工具序列、S1~S6 每一步的状态与证据、知识库出处、
+        证据缺口、召回的历史记忆、当时使用的用户画像。
+        """
+        message = (message or "").strip()
+        # 长对话才沉淀，避免「你好」「嗯」这类噪声记忆
+        min_len = 6 if intent in ("chat", "dialect") else 2
+        if not message or len(message) < min_len:
+            return None
+
+        model = resolve_model(intent, model_called)
+        decompose = {
+            "plan": plan.get("rationale", "") if plan else "",
+            "tools": plan.get("tools", []) if plan else [],
+            "steps": [
+                {
+                    "stage": s.get("stage", ""),
+                    "stage_label": s.get("stage_label", ""),
+                    "name": s.get("name", ""),
+                    "detail": s.get("detail", ""),
+                    "status": s.get("status", ""),
+                    "evidence": s.get("evidence", []),
+                    "elapsed_ms": s.get("elapsed_ms", 0),
+                }
+                for s in (steps or [])
+            ],
+            "sources": list(sources or [])[:12],
+            "gaps": list(gaps or []),
+            "confidence": confidence,
+            "recalled": [
+                {"id": r.get("id", ""), "model": r.get("meta", {}).get("model", ""),
+                 "text": (r.get("text") or "")[:120]}
+                for r in (recalled or [])
+            ],
+            "profile": profile.summary_text() if profile else "",
+        }
+        return self.memory.remember(
+            user_id,
+            f"用户问：{message[:120]}；助手答：{final_answer[:160]}",
+            kind="qa",
+            model=model,
+            extra={
+                "intent": intent,
+                "mode": mode,
+                "session_id": session_id,
+                "models": models_involved(intent, model_called),
+            },
+            decompose=decompose,
+        )
+
     # ============ 上下文组装 ============
-    def _build_context(self, intent, request, observations, device_context, profile, session_id, user_id, message, gaps):
+    def _build_context(self, intent, request, observations, device_context, profile, session_id, user_id, message, gaps, recalled=None):
         parts = [f"意图 {INTENT_LABEL[intent]}", f"用户输入 {message[:300] or '无'}"]
         parts.append(f"用户画像 {profile.summary_text()}")
         parts.append(f"短期会话记忆：\n{self.memory.short_block(session_id)}")
-        parts.append(f"长期记忆召回：\n{self.memory.recall_block(user_id, message or INTENT_LABEL[intent])}")
+        recalled = recalled if recalled is not None else self.memory.recall(user_id, message or INTENT_LABEL[intent])
+        if recalled:
+            parts.append("长期记忆召回：\n" + "\n".join(f"- {h['text']}" for h in recalled))
+        else:
+            parts.append("长期记忆召回：\n无相关长期记忆")
         for name, obs in observations.items():
             data = obs.get("data", {})
             brief = {k: v for k, v in data.items() if k not in ("hits", "tip")}

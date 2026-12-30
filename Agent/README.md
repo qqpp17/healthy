@@ -85,12 +85,14 @@ python server.py
 
 | 角色 | 标签 | 权限 | 菜单 |
 |---|---|---|---|
-| super_admin | 超级管理员 | 全部 | 概览/用户画像/画像分析/违禁词边界/账号管理 |
-| analyst | 数据分析员 | profile:read, analytics:read | 概览/用户画像/画像分析 |
-| moderator | 内容审核员 | moderation:read, moderation:write | 违禁词边界 |
+| super_admin | 超级管理员 | 全部 | 概览/用户管理/记忆与画像/违禁词边界/账号管理 |
+| analyst | 数据分析员 | profile:read, analytics:read, user:read, memory:read | 概览/用户管理/记忆与画像 |
+| moderator | 内容审核员 | moderation:read, moderation:write, user:read | 违禁词边界 |
 | user | 普通用户 | 无 | 无（拒绝进后台） |
 
-每个 admin 接口用 `require_perm("<权限位>")` 依赖做服务端二次校验，越权返回 403。前端页面：`pages/admin/admin.vue`，路由 `/#/pages/admin/admin`。
+菜单定义在 `admin.py` 的 `MENU_CATALOG`：概览、用户管理、记忆与画像、违禁词边界、账号管理。画像的查看与编辑统一放在「用户管理」的用户详情里，跨用户的记忆浏览与画像分布分析合并在「记忆与画像」内，不再单列重复入口。
+
+每个 admin 接口用 `require_perm("<权限位>")` 依赖做服务端二次校验，越权返回 403。前端页面：`pages/admin/index.vue`，路由 `/#/pages/admin/index`。
 
 管理接口（需 `Authorization: Bearer <token>`，按权限拦截）：
 
